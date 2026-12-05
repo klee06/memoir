@@ -21,6 +21,7 @@ import {
 } from "../state/settings-store.js";
 import { normalizeNonNegativeInteger, notify } from "../utils.js";
 import { refreshInjectionDepthControl } from "./injection-depth-control.js";
+import { notifySummaryStatus } from "./reminder-ui.js"; // 👈 新增：引入弹窗函数
 import { refreshSegmentsPanel } from "./segments-panel.js";
 import { refreshStatusPanel } from "./status-panel.js";
 
@@ -45,9 +46,7 @@ export function bindDraftPanel() {
             );
             const preview = document.getElementById("cc-draft-preview");
 
-            if (!preview) {
-                return;
-            }
+            if (!preview) return;
 
             if (
                 !Number.isFinite(startFloor) ||
@@ -60,6 +59,11 @@ export function bindDraftPanel() {
             }
 
             preview.textContent = t("workspace.generating");
+
+            // 👇 新增：点击生成，立刻弹出“正在总结”
+            notifySummaryStatus("generating", {
+                range: { startMes: startFloor, endMes: endFloor },
+            });
 
             try {
                 await withManualOperation(async (target) => {
@@ -74,11 +78,21 @@ export function bindDraftPanel() {
                     currentDraftId = draft.id;
                     renderDraftPreview(draft);
                     refreshStatusPanel();
-                    notify("success", t("toast.draftGenerated"));
+
+                    // 👇 新增：生成成功，弹出“草稿生成成功”
+                    notifySummaryStatus("success", {
+                        range: { startMes: startFloor, endMes: endFloor },
+                        mode: "draft",
+                    });
                 });
             } catch (error) {
                 preview.textContent = `${t("draft.generateFailed")}\n${translateOperationError(error)}`;
-                notify("error", translateOperationError(error));
+
+                // 👇 新增：生成失败，弹出错误代码
+                notifySummaryStatus("failed", {
+                    reason: error.message || translateOperationError(error),
+                    code: error.status || error.code,
+                });
             }
         });
 
@@ -219,9 +233,7 @@ export function renderCurrentDraft() {
 
 function renderDraftPreview(draft) {
     const preview = document.getElementById("cc-draft-preview");
-    if (!preview) {
-        return;
-    }
+    if (!preview) return;
 
     const parseErrorText = draft.response.parseError
         ? `\n\n[Parse warning]\n${draft.response.parseError}`
@@ -250,9 +262,7 @@ function renderDraftPreview(draft) {
 
 function renderApprovedSummaryPreview(cumulativeSummary) {
     const preview = document.getElementById("cc-draft-preview");
-    if (!preview) {
-        return;
-    }
+    if (!preview) return;
 
     preview.textContent = [
         `【${t("draft.archiveBody")}】`,

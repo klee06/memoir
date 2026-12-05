@@ -281,6 +281,7 @@ export function createAutomationActions({
         assertValid,
         setStage,
     }) {
+        notifySummaryStatus("generating", { range });
         const settingsSignature = generationSettingsSignature(settings);
         const configSignature = permission(config);
         const sourceVisibility = visibilitySignature(
@@ -312,6 +313,7 @@ export function createAutomationActions({
                 config.reason = "result-needs-review";
             }
             await saveState(target);
+            notifySummaryStatus("success", { range, mode: "draft" });
             return;
         }
         const guard = () => {
@@ -328,6 +330,7 @@ export function createAutomationActions({
         const journal = await commit(target, draft, snapshot, guard);
         // The journal itself changes the permission signature after adoption.
         await finish(target, journal, assertValid);
+            notifySummaryStatus("success", { range, mode: "auto-approve" });
     }
 
     async function recover(target) {

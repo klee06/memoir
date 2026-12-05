@@ -19,11 +19,6 @@ export function scheduleReminderCheck() {
 }
 
 export function mountReminders(runtime) {
-    // 👇 小熊猫把代码粘在这里，加上容错，防止扩展没加载完报错
-    if (globalThis.toastr) {
-        globalThis.toastr.options.zIndex = 999999;
-        globalThis.toastr.options.positionClass = "toast-top-center";
-    }
     let storage;
     try {
         storage = globalThis.localStorage;
@@ -300,10 +295,6 @@ export function mountReminders(runtime) {
 // 👈总结提示通知小熊猫改
 export function notifySummaryStatus(status, payload = {}) {
     if (!globalThis.toastr) return;
-    // 👇 强行把 Toastr 的层级拉满，永远盖住面板
-    globalThis.toastr.options.zIndex = 999999;
-    // 顺便强制指定一次位置，防止被某些主题覆盖
-    globalThis.toastr.options.positionClass = "toast-top-center";
 
     const start = payload.range
         ? (payload.range.startMes ??
