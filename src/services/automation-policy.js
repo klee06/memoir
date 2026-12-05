@@ -23,7 +23,7 @@ export function selectAutomaticRange(messages, ranges, config, ignoreSymbol) {
     if (messages.slice(startMes, endMes + 1).some(m => isMessageExcludedFromContext(m, ignoreSymbol))) {
         return { reason: "hidden-source" };
     }
-    return { range: { startMes, endMes, startFloor: startMes + 1, endFloor: endMes + 1 } };
+    return { range: { startMes, endMes, startFloor: startMes , endFloor: endMes  } };
 }
 
 export function isAutomaticResultUsable(draft) {

@@ -7,12 +7,38 @@ import {
     listDrafts,
 } from "../state/chat-segment-store.js";
 import {
-    formatRanges,
     getChangedRanges,
     getHiddenRanges,
     getPendingRanges,
     getSummarizedRanges,
 } from "../services/range-state-service.js";
+
+// 小熊猫专门用来把 range 原样显示
+function formatRangesForDisplay(ranges) {
+    if (!ranges || ranges.length === 0) return "(none)";
+
+    // 1. 如果是数组，遍历拼接
+    if (Array.isArray(ranges)) {
+        return ranges
+            .map((r) => {
+                const start = r.startMes !== undefined ? r.startMes : r.start;
+                const end = r.endMes !== undefined ? r.endMes : r.end;
+                if (start === undefined || end === undefined) return "?(未知)";
+                return `${start}-${end}`;
+            })
+            .join(", ");
+    }
+
+    // 2. 如果是单个对象
+    if (typeof ranges === "object") {
+        const start =
+            ranges.startMes !== undefined ? ranges.startMes : ranges.start;
+        const end = ranges.endMes !== undefined ? ranges.endMes : ranges.end;
+        if (start === undefined || end === undefined) return "?(未知)";
+        return `${start}-${end}`;
+    }
+    return "(none)";
+}
 
 export function refreshStatusPanel() {
     const box = document.getElementById("cc-status-box");
@@ -31,10 +57,10 @@ export function refreshStatusPanel() {
     const chatId = getCurrentChatId() || t("status.chatIdNone");
     const msgCount = getChatMessages().length;
 
-    const summarized = formatRanges(getSummarizedRanges());
-    const hidden = formatRanges(getHiddenRanges());
-    const pending = formatRanges(getPendingRanges());
-    const changedFloors = formatRanges(getChangedRanges());
+    const summarized = formatRangesForDisplay(getSummarizedRanges());
+    const hidden = formatRangesForDisplay(getHiddenRanges());
+    const pending = formatRangesForDisplay(getPendingRanges());
+    const changedFloors = formatRangesForDisplay(getChangedRanges());
 
     box.innerHTML = `
       <div class="cc-status-grid">

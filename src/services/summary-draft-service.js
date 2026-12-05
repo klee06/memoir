@@ -6,7 +6,13 @@ import { hashMessageRange } from "./segment-hash-service.js";
 
 const RECOVERY_MIN_RESPONSE_LENGTH = 600;
 
-export async function generateDraftForRange({ startMes, endMes, settings: suppliedSettings, signal, automatic = false }) {
+export async function generateDraftForRange({
+    startMes,
+    endMes,
+    settings: suppliedSettings,
+    signal,
+    automatic = false,
+}) {
     const chatKey = getCurrentChatKey();
     const settings = structuredClone(suppliedSettings || getSettings());
     const messages = structuredClone(getChatRange(startMes, endMes));
@@ -15,10 +21,12 @@ export async function generateDraftForRange({ startMes, endMes, settings: suppli
         throw new Error("No messages found in the selected range.");
     }
 
-    const startFloor = Number(startMes) + 1;
-    const endFloor = Number(endMes) + 1;
+    const startFloor = Number(startMes);
+    const endFloor = Number(endMes);
     const filterRules = Array.isArray(settings.summaryFilterFragments)
-        ? settings.summaryFilterFragments.map((item) => String(item || "")).filter(Boolean)
+        ? settings.summaryFilterFragments
+              .map((item) => String(item || ""))
+              .filter(Boolean)
         : [];
     const chatHistoryText = messages
         .map((message, index) => {
@@ -49,12 +57,17 @@ export async function generateDraftForRange({ startMes, endMes, settings: suppli
 
     try {
         signal?.throwIfAborted();
-        response = await runSummaryProvider(providerRequest, settings, { signal, automatic });
+        response = await runSummaryProvider(providerRequest, settings, {
+            signal,
+            automatic,
+        });
     } catch (error) {
         if (!shouldRetrySummaryFailure(error)) {
             throw error;
         }
-        emptyRetryReason = error.message || "Provider failed before returning summary content.";
+        emptyRetryReason =
+            error.message ||
+            "Provider failed before returning summary content.";
     }
 
     if (!hasUsableSummary(response)) {
@@ -62,10 +75,15 @@ export async function generateDraftForRange({ startMes, endMes, settings: suppli
     }
 
     if (emptyRetryReason && settings.summaryEmptyRetryEnabled !== false) {
-        const recoveryPromptBundle = buildPromptBundle(settings, range, chatHistoryText, {
-            forceContentCompatibilityPatch: true,
-            emptyResponseRecovery: true,
-        });
+        const recoveryPromptBundle = buildPromptBundle(
+            settings,
+            range,
+            chatHistoryText,
+            {
+                forceContentCompatibilityPatch: true,
+                emptyResponseRecovery: true,
+            },
+        );
         providerRequest = buildProviderRequest({
             startMes,
             endMes,
@@ -80,12 +98,17 @@ export async function generateDraftForRange({ startMes, endMes, settings: suppli
 
         try {
             signal?.throwIfAborted();
-            response = await runSummaryProvider(providerRequest, settings, { signal, automatic });
+            response = await runSummaryProvider(providerRequest, settings, {
+                signal,
+                automatic,
+            });
         } catch (error) {
             if (!shouldRetrySummaryFailure(error)) {
                 throw error;
             }
-            localFallbackReason = error.message || "Reinforced retry failed before returning summary content.";
+            localFallbackReason =
+                error.message ||
+                "Reinforced retry failed before returning summary content.";
         }
     }
 
@@ -112,10 +135,13 @@ export async function generateDraftForRange({ startMes, endMes, settings: suppli
         localFallbackUsed,
         localFallbackReason,
     };
-    const resolvedMode = response.providerResolved || settings.summaryGenerationMode;
+    const resolvedMode =
+        response.providerResolved || settings.summaryGenerationMode;
     const resolvedModel =
         resolvedMode === "independent-api"
-            ? response.providerModel || settings.independentApiConfig.model || ""
+            ? response.providerModel ||
+              settings.independentApiConfig.model ||
+              ""
             : response.providerModel || "";
 
     return {
@@ -130,7 +156,8 @@ export async function generateDraftForRange({ startMes, endMes, settings: suppli
         promptProfileId: settings.promptProfileId,
         stylePatchId: settings.stylePatchId,
         fanficPatchEnabled: settings.fanficPatchEnabled,
-        contentCompatibilityPatchEnabled: settings.contentCompatibilityPatchEnabled,
+        contentCompatibilityPatchEnabled:
+            settings.contentCompatibilityPatchEnabled,
         providerInfo: {
             requestedMode: settings.summaryGenerationMode,
             resolvedMode,
@@ -169,7 +196,9 @@ function buildProviderRequest({
 }
 
 function getSummaryMaxTokens(settings) {
-    return Number(settings.summaryResponseLength) > 0 ? Number(settings.summaryResponseLength) : 0;
+    return Number(settings.summaryResponseLength) > 0
+        ? Number(settings.summaryResponseLength)
+        : 0;
 }
 
 function getRecoveryMaxTokens(settings) {
@@ -186,16 +215,27 @@ function hasUsableSummary(response) {
 
 function shouldRetrySummaryFailure(error) {
     const text = String(error?.message || error || "").toLowerCase();
-    return /empty|content[_ -]?filter|filtered|moderation|safety|policy|blocked|refus/.test(text);
+    return /empty|content[_ -]?filter|filtered|moderation|safety|policy|blocked|refus/.test(
+        text,
+    );
 }
 
-function buildLocalFallbackResponse({ startFloor, endFloor, messages, reason }) {
-    const participants = [...new Set(
-        messages
-            .map((message) => String(message?.name || "").trim())
-            .filter(Boolean),
-    )].slice(0, 12);
-    const participantText = participants.length ? participants.join("、") : "未识别";
+function buildLocalFallbackResponse({
+    startFloor,
+    endFloor,
+    messages,
+    reason,
+}) {
+    const participants = [
+        ...new Set(
+            messages
+                .map((message) => String(message?.name || "").trim())
+                .filter(Boolean),
+        ),
+    ].slice(0, 12);
+    const participantText = participants.length
+        ? participants.join("、")
+        : "未识别";
     const archiveSummary = [
         "【主线剧情】",
         `第${startFloor}-${endFloor}楼的 API 总结返回为空，Memoir 已生成非空待修订草稿，避免本段总结流程中断。该区间涉及发言者：${participantText}。确认采用前，请人工补写本段真实剧情事实、关键对话、事件结果与后续影响。`,
@@ -217,7 +257,8 @@ function buildLocalFallbackResponse({ startFloor, endFloor, messages, reason }) 
 
     return {
         rawText: archiveSummary,
-        parseError: "API 返回空文本或内容过滤结果；已使用本地非空草稿兜底，确认前请人工修订。",
+        parseError:
+            "API 返回空文本或内容过滤结果；已使用本地非空草稿兜底，确认前请人工修订。",
         parsed: null,
         archiveSummary,
         injectSummary: archiveSummary,
@@ -232,7 +273,11 @@ function applySummaryFilters(text, rules) {
     for (const rule of rules) {
         const parsedPair = parsePairedRule(rule);
         if (parsedPair) {
-            result = removePairedBlocks(result, parsedPair.start, parsedPair.end);
+            result = removePairedBlocks(
+                result,
+                parsedPair.start,
+                parsedPair.end,
+            );
             continue;
         }
 
@@ -260,12 +305,19 @@ function parsePairedRule(rule) {
         return null;
     }
 
-    const separator = text.includes("=>") ? "=>" : text.includes(">>>") ? ">>>" : null;
+    const separator = text.includes("=>")
+        ? "=>"
+        : text.includes(">>>")
+          ? ">>>"
+          : null;
     if (!separator) {
         return null;
     }
 
-    const parts = text.split(separator).map((item) => item.trim()).filter(Boolean);
+    const parts = text
+        .split(separator)
+        .map((item) => item.trim())
+        .filter(Boolean);
     if (parts.length !== 2) {
         return null;
     }
@@ -277,7 +329,9 @@ function parsePairedRule(rule) {
 }
 
 function expandKeywordRule(rule) {
-    const keyword = String(rule || "").trim().toLowerCase();
+    const keyword = String(rule || "")
+        .trim()
+        .toLowerCase();
     if (!keyword) {
         return [];
     }
