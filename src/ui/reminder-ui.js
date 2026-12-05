@@ -292,64 +292,132 @@ export function mountReminders(runtime) {
         globalThis.removeEventListener("storage", changed);
     };
 }
-// 👈总结提示通知小熊猫改
+// 👈总结提示通知小熊猫改（最终完美版，关面板绝不消失）
 export function notifySummaryStatus(status, payload = {}) {
-    if (!globalThis.toastr) return;
-
     const start = payload.range
-        ? (payload.range.startMes ??
-          payload.range.startFloor ??
-          payload.range.start)
+        ? (payload.range.startMes ?? payload.range.startFloor)
         : null;
     const end = payload.range
-        ? (payload.range.endMes ?? payload.range.endFloor ?? payload.range.end)
+        ? (payload.range.endMes ?? payload.range.endFloor)
         : null;
     const rangeText =
         start != null && end != null ? `${start} 楼 ~ ${end} 楼` : "当前批次";
-    if (status === "generating") {
-        globalThis.toastr.info(`正在总结 ${rangeText}...`, "Memoir 自动化", {
-            timeOut: 3000,
-            extendedTimeOut: 1000,
-            positionClass: "toast-top-center",
-        });
-    } else if (status === "failed") {
-        // 1. 抓取错误原因，如果没有就显示未知错误
-        const reasonText = payload.reason || "未知错误，可能是 API 未响应";
-        // 2. 抓取错误代码，如果有，就加上前缀 []，没有就留空
-        const codeText = payload.code ? ` [错误代码: ${payload.code}]` : "";
 
-        globalThis.toastr.error(
-            `总结 ${rangeText} 失败：${reasonText}${codeText}`, // 3. 这里把两者拼在一起
-            "Memoir 自动化失败",
-            {
-                timeOut: 0,
-                closeButton: true,
-                positionClass: "toast-top-center",
-            },
-        );
+    let title = "Memoir 自动化";
+    let message = "";
+    let bgColor = "#3b82f6"; // 蓝色
+
+    if (status === "generating") {
+        message = `正在总结 ${rangeText}...`;
+    } else if (status === "failed") {
+        const reasonText = payload.reason || "未知错误";
+        const codeText = payload.code ? ` [错误代码: ${payload.code}]` : "";
+        title = "Memoir 自动化失败";
+        message = `总结 ${rangeText} 失败：${reasonText}${codeText}`;
+        bgColor = "#ef4444"; // 红色
     } else if (status === "success") {
         if (payload.mode === "draft") {
-            globalThis.toastr.success(
-                `总结 ${rangeText} 成功！草稿已生成，请点击面板进入审查。`,
-                "Memoir 自动化",
-                {
-                    timeOut: 6000,
-                    closeButton: true,
-                    positionClass: "toast-top-center",
-                },
-            );
+            message = `总结 ${rangeText} 成功！草稿已生成，请点击面板进入审查。`;
         } else if (payload.mode === "auto-approve") {
-            globalThis.toastr.success(
-                `总结 ${rangeText} 成功，已并入大总结！`,
-                "Memoir 自动化",
-                { timeOut: 4000, positionClass: "toast-top-center" },
-            );
+            message = `总结 ${rangeText} 成功，已并入大总结！`;
         } else {
-            globalThis.toastr.success(
-                `总结 ${rangeText} 成功。`,
-                "Memoir 自动化",
-                { timeOut: 4000, positionClass: "toast-top-center" },
-            );
+            message = `总结 ${rangeText} 成功。`;
         }
+        bgColor = "#22c55e"; // 绿色
     }
+
+    // 清除之前的弹窗
+    document
+        .querySelectorAll(".memoir-custom-toast")
+        .forEach((el) => el.remove());
+
+    const toast = document.createElement("div");
+    toast.className = "memoir-custom-toast";
+    toast.style.cssText = `
+        position: fixed;
+        top: 20px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 2147483647 !important;
+        background: ${bgColor};
+        color: white;
+        padding: 12px 24px;
+        border-radius: 8px;
+        box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+        font-family: sans-serif;
+        font-size: 15px;
+        text-align: center;
+        max-width: 90%;
+        pointer-events: none;
+        transition: opacity 0.5s;
+    `;
+    toast.innerHTML = `
+        <strong style="display:block; margin-bottom: 4px;">${title}</strong>
+        <span>${message}</span>
+    `;
+
+    const dialog = document.getElementById("cc-overlay");
+
+    if (dialog && dialog.open) {
+        // 1. 塞进 dialog，保证绝对可见
+        dialog.appendChild(toast);
+
+        // 2. 🚨 核心监听：监听 dialog 的 close 事件
+        const onDialogClose = () => {
+            dialog.removeEventListener("close", onDialogClose);
+            // 如果弹窗还在 dialog 里，赶紧把它偷到 body 上，防止被销毁
+            if (toast.parentNode === dialog) {
+                document.body.appendChild(toast);
+            }
+        };
+        dialog.addEventListener("close", onDialogClose);
+    } else {
+        // 如果面板没打开，直接挂在 body 上
+        document.body.appendChild(toast);
+    }
+
+    // 👇 悬停暂停，移开继续，以及点击复制功能
+    let timeoutId;
+    let remainingTime = 4000; // 👈 这里改成 4000，统一 4 秒后消失
+    let startTime = Date.now();
+
+    const closeToast = () => {
+        toast.style.opacity = "0";
+        setTimeout(() => toast.remove(), 500);
+    };
+
+    const startTimer = () => {
+        startTime = Date.now();
+        timeoutId = setTimeout(closeToast, remainingTime);
+    };
+
+    const pauseTimer = () => {
+        clearTimeout(timeoutId);
+        remainingTime -= Date.now() - startTime;
+    };
+
+    // 鼠标放上去不消失，移开继续倒计时
+    toast.addEventListener("mouseenter", pauseTimer);
+    toast.addEventListener("mouseleave", () => {
+        if (remainingTime > 0) startTimer();
+    });
+
+    // 点击弹窗即可复制错误信息
+    toast.style.pointerEvents = "auto"; // 必须开启，否则无法点击
+    toast.style.cursor = "pointer";
+    toast.addEventListener("click", () => {
+        const copyText = `【${title}】\n${message}`;
+        navigator.clipboard.writeText(copyText).then(() => {
+            const originalBg = toast.style.background;
+            toast.style.background = "#4b5563"; // 变灰表示复制成功
+            toast.innerHTML = `<strong>✅ 已复制到剪贴板</strong><span>${message}</span>`;
+            setTimeout(() => {
+                toast.style.background = originalBg;
+                toast.innerHTML = `<strong>${title}</strong><span>${message}</span>`;
+            }, 1500);
+        });
+    });
+
+    // 启动自动消失倒计时
+    startTimer();
 }
