@@ -1,18 +1,78 @@
-import { t } from "../i18n.js";
 import { getCurrentChatKey } from "../core/context.js";
-import { notify } from "../utils.js";
+import { t } from "../i18n.js";
 import { getSettings, updateSettings } from "../state/settings-store.js";
+import { notify } from "../utils.js";
 
-const ID = { trigger:"cc-trigger", overlay:"cc-overlay", modal:"cc-modal", close:"cc-modal-close", style:"cc-panel-injected-style" };
+const ID = {
+    trigger: "cc-trigger",
+    overlay: "cc-overlay",
+    modal: "cc-modal",
+    close: "cc-modal-close",
+    style: "cc-panel-injected-style",
+};
 
 const THEMES = {
-    auto:  null,
-    slate: { bg:"#182028", surface:"#232d39", fieldBg:"#121920", border:"#435366", text:"#eef3f7", dim:"#9eb0c3", accent:"#e4b35d", accentSoft:"rgba(228,179,93,.16)" },
-    ocean: { bg:"#0d1721", surface:"#152534", fieldBg:"#0a1219", border:"#3f607f", text:"#edf6ff", dim:"#86a3c0", accent:"#69b8ff", accentSoft:"rgba(105,184,255,.16)" },
-    mocha: { bg:"#1a1412", surface:"#2e231d", fieldBg:"#140f0c", border:"#5e4b3e", text:"#f2e8e0", dim:"#9e8878", accent:"#c09070", accentSoft:"rgba(192,144,112,.18)" },
-    rose:  { bg:"#1d1821", surface:"#3a2f3a", fieldBg:"#16111a", border:"#756277", text:"#f6edf3", dim:"#af95a3", accent:"#d28faf", accentSoft:"rgba(210,143,175,.18)" },
-    snow:  { bg:"#f4f2ea", surface:"#faf8f2", fieldBg:"#fffdf7", border:"#d4ccbd", text:"#2e2a24", dim:"#73695b", accent:"#786a56", accentSoft:"rgba(120,106,86,.14)" },
-    frost: { bg:"#d8e6ef", surface:"#e5f0f6", fieldBg:"#f2faff", border:"#a8c0cf", text:"#1f3341", dim:"#617b8d", accent:"#5d9fd6", accentSoft:"rgba(93,159,214,.16)" },
+    auto: null,
+    slate: {
+        bg: "#182028",
+        surface: "#232d39",
+        fieldBg: "#121920",
+        border: "#435366",
+        text: "#eef3f7",
+        dim: "#9eb0c3",
+        accent: "#e4b35d",
+        accentSoft: "rgba(228,179,93,.16)",
+    },
+    ocean: {
+        bg: "#0d1721",
+        surface: "#152534",
+        fieldBg: "#0a1219",
+        border: "#3f607f",
+        text: "#edf6ff",
+        dim: "#86a3c0",
+        accent: "#69b8ff",
+        accentSoft: "rgba(105,184,255,.16)",
+    },
+    mocha: {
+        bg: "#1a1412",
+        surface: "#2e231d",
+        fieldBg: "#140f0c",
+        border: "#5e4b3e",
+        text: "#f2e8e0",
+        dim: "#9e8878",
+        accent: "#c09070",
+        accentSoft: "rgba(192,144,112,.18)",
+    },
+    rose: {
+        bg: "#1d1821",
+        surface: "#3a2f3a",
+        fieldBg: "#16111a",
+        border: "#756277",
+        text: "#f6edf3",
+        dim: "#af95a3",
+        accent: "#d28faf",
+        accentSoft: "rgba(210,143,175,.18)",
+    },
+    snow: {
+        bg: "#f4f2ea",
+        surface: "#faf8f2",
+        fieldBg: "#fffdf7",
+        border: "#d4ccbd",
+        text: "#2e2a24",
+        dim: "#73695b",
+        accent: "#786a56",
+        accentSoft: "rgba(120,106,86,.14)",
+    },
+    frost: {
+        bg: "#d8e6ef",
+        surface: "#e5f0f6",
+        fieldBg: "#f2faff",
+        border: "#a8c0cf",
+        text: "#1f3341",
+        dim: "#617b8d",
+        accent: "#5d9fd6",
+        accentSoft: "rgba(93,159,214,.16)",
+    },
 };
 
 let triggerVisible = true;
@@ -23,15 +83,23 @@ export function buildAndMountPanel() {
     if (document.getElementById(ID.trigger)) return;
     currentThemeId = getSettings().themeId || "auto";
     injectStyles();
-    const btn = document.createElement("div"); btn.id = ID.trigger; btn.className = "cc-trigger";
+    const btn = document.createElement("div");
+    btn.id = ID.trigger;
+    btn.className = "cc-trigger";
     btn.innerHTML = `<div class="cc-trigger-core"><i class="fa-solid fa-box-archive"></i></div>`;
-    document.body.appendChild(btn); positionTrigger(btn, { force: true }); makeDraggable(btn, () => openPanel());
-    const ov = document.createElement("dialog"); ov.id = ID.overlay; ov.className = "cc-overlay";
-    ov.innerHTML = modalHtml(); document.body.appendChild(ov);
+    document.body.appendChild(btn);
+    positionTrigger(btn, { force: true });
+    makeDraggable(btn, () => openPanel());
+    const ov = document.createElement("dialog");
+    ov.id = ID.overlay;
+    ov.className = "cc-overlay";
+    ov.innerHTML = modalHtml();
+    document.body.appendChild(ov);
     const reposition = () => positionTrigger(btn);
     globalThis.addEventListener?.("resize", reposition);
     globalThis.addEventListener?.("orientationchange", reposition);
-    bindPanelChrome(); applyTheme(currentThemeId);
+    bindPanelChrome();
+    applyTheme(currentThemeId);
     enhanceAllTextareas();
 }
 export function openPanel() {
@@ -60,29 +128,57 @@ export function closePanel() {
     }
     o.removeAttribute("open");
 }
-export function togglePanel(){ openPanel(); }
+export function togglePanel() {
+    openPanel();
+}
 export function openPanelPage(page) {
     if (!["workspace", "summary", "settings"].includes(page)) return;
     openPanel();
     document.querySelector(`.cc-tab[data-cc-tab="${page}"]`)?.click();
 }
-export function setTriggerVisible(v){ triggerVisible=v; const e=document.getElementById(ID.trigger); if(e) e.style.display=v?"flex":"none"; }
+export function setTriggerVisible(v) {
+    triggerVisible = v;
+    const e = document.getElementById(ID.trigger);
+    if (e) e.style.display = v ? "flex" : "none";
+}
 
 /* ===== Theme ===== */
 function applyTheme(id) {
-    const modal = document.getElementById(ID.modal); if (!modal) return;
+    const modal = document.getElementById(ID.modal);
+    if (!modal) return;
     const trigger = document.getElementById(ID.trigger);
     currentThemeId = id;
     const p = THEMES[id];
     if (!p) {
         modal.removeAttribute("style");
-        if (trigger) { trigger.style.removeProperty("background"); trigger.style.removeProperty("border-color"); trigger.style.removeProperty("color"); trigger.style.removeProperty("box-shadow"); }
+        if (trigger) {
+            trigger.style.removeProperty("background");
+            trigger.style.removeProperty("border-color");
+            trigger.style.removeProperty("color");
+            trigger.style.removeProperty("box-shadow");
+        }
     } else {
-        const vars = {"--cc-bg":p.bg,"--cc-surface":p.surface,"--cc-field":p.fieldBg,"--cc-border":p.border,"--cc-text":p.text,"--cc-dim":p.dim,"--cc-accent":p.accent,"--cc-accent-soft":p.accentSoft};
-        Object.entries(vars).forEach(([k,v])=>modal.style.setProperty(k,v));
-        if (trigger) { trigger.style.background=p.bg; trigger.style.borderColor=p.border; trigger.style.color=p.text; trigger.style.boxShadow=`0 6px 20px rgba(0,0,0,.35)`; }
+        const vars = {
+            "--cc-bg": p.bg,
+            "--cc-surface": p.surface,
+            "--cc-field": p.fieldBg,
+            "--cc-border": p.border,
+            "--cc-text": p.text,
+            "--cc-dim": p.dim,
+            "--cc-accent": p.accent,
+            "--cc-accent-soft": p.accentSoft,
+        };
+        Object.entries(vars).forEach(([k, v]) => modal.style.setProperty(k, v));
+        if (trigger) {
+            trigger.style.background = p.bg;
+            trigger.style.borderColor = p.border;
+            trigger.style.color = p.text;
+            trigger.style.boxShadow = `0 6px 20px rgba(0,0,0,.35)`;
+        }
     }
-    document.querySelectorAll(".cc-theme-btn").forEach(b=>b.classList.toggle("active",b.dataset.theme===id));
+    document
+        .querySelectorAll(".cc-theme-btn")
+        .forEach((b) => b.classList.toggle("active", b.dataset.theme === id));
 }
 
 /* ===== HTML ===== */
@@ -92,7 +188,8 @@ function modalHtml() {
         <nav class="cc-tabs"><button class="cc-tab active" data-cc-tab="workspace">${t("workspace.title")}</button><button class="cc-tab" data-cc-tab="summary">${t("segments.title")}</button><button class="cc-tab" data-cc-tab="settings">${t("settings.title")}</button></nav>
         <div class="cc-body">${workspacePage()}${summaryPage()}${settingsPage()}</div></div>`;
 }
-function workspacePage(){return `<section class="cc-page active" data-cc-page="workspace">
+function workspacePage() {
+    return `<section class="cc-page active" data-cc-page="workspace">
     <div class="cc-card" id="cc-automation-status" aria-live="polite">
         <div class="cc-card-head"><strong>${t("automation.title")}</strong><span id="cc-automation-state"></span></div>
         <div id="cc-automation-next" class="cc-hint"></div><div id="cc-automation-reason" class="cc-hint"></div>
@@ -104,10 +201,12 @@ function workspacePage(){return `<section class="cc-page active" data-cc-page="w
         <label class="cc-field"><span>${t("workspace.defaultRangeSize")}</span><input id="cc-default-range-size" class="cc-input" type="number" min="1" max="200" step="1"></label>
     </div><div class="cc-hint">${t("workspace.rangeHint")}</div></div>
     <div class="cc-card"><label class="cc-field"><span>${t("workspace.filterFragments")}</span><textarea id="cc-summary-filter-fragments" class="cc-textarea" rows="3" placeholder="${t("workspace.filterFragmentsPlaceholder")}"></textarea></label><div class="cc-hint">${t("workspace.filterHint")}</div></div>
-    <div class="cc-actions"><button id="cc-fill-next-range" class="cc-btn">${t("workspace.fillRange")}</button><button id="cc-generate-draft" class="cc-btn cc-btn-accent">${t("workspace.generateDraft")}</button><button id="cc-approve-draft" class="cc-btn">${t("workspace.approveDraft")}</button><button id="cc-reject-draft" class="cc-btn">${t("workspace.rejectDraft")}</button><button id="cc-save-settings" class="cc-btn">${t("workspace.saveSettings")}</button></div>
+    <div class="cc-actions"><button id="cc-fill-next-range" class="cc-btn">${t("workspace.fillRange")}</button><button id="cc-generate-draft" class="cc-btn">${t("workspace.generateDraft")}</button><button id="cc-approve-draft" class="cc-btn">${t("workspace.approveDraft")}</button><button id="cc-reject-draft" class="cc-btn">${t("workspace.rejectDraft")}</button><button id="cc-save-settings" class="cc-btn">${t("workspace.saveSettings")}</button></div>
     <div class="cc-card cc-pre" id="cc-draft-preview">${t("workspace.noDraft")}</div>
-</section>`;}
-function summaryPage(){return `<section class="cc-page" data-cc-page="summary">
+</section>`;
+}
+function summaryPage() {
+    return `<section class="cc-page" data-cc-page="summary">
     <div id="cc-status-box" class="cc-card"></div>
     <div class="cc-card cc-collapsible cc-collapsed">
         <div class="cc-card-head cc-collapse-toggle"><strong>${t("inject.title")}</strong><i class="fa-solid fa-chevron-down cc-collapse-icon"></i></div>
@@ -155,14 +254,20 @@ function summaryPage(){return `<section class="cc-page" data-cc-page="summary">
         </div>
     </div>
     <div id="cc-segment-list">${t("segments.empty")}</div>
-</section>`;}
-function settingsPage(){
-    const tb=Object.keys(THEMES).map(id=>{
-        const label=id==="auto"?"Auto":id[0].toUpperCase()+id.slice(1);
-        const p=THEMES[id];
-        const sw=p?`background:linear-gradient(135deg,${p.surface},${p.bg});border:1px solid ${p.border};`:`background:transparent;border:1px dashed currentColor;`;
-        return `<button class="cc-theme-btn${currentThemeId===id?" active":""}" data-theme="${id}"><span class="cc-theme-swatch" style="${sw}"></span><span class="cc-theme-label">${label}</span></button>`;
-    }).join("");
+</section>`;
+}
+function settingsPage() {
+    const tb = Object.keys(THEMES)
+        .map((id) => {
+            const label =
+                id === "auto" ? "Auto" : id[0].toUpperCase() + id.slice(1);
+            const p = THEMES[id];
+            const sw = p
+                ? `background:linear-gradient(135deg,${p.surface},${p.bg});border:1px solid ${p.border};`
+                : `background:transparent;border:1px dashed currentColor;`;
+            return `<button class="cc-theme-btn${currentThemeId === id ? " active" : ""}" data-theme="${id}"><span class="cc-theme-swatch" style="${sw}"></span><span class="cc-theme-label">${label}</span></button>`;
+        })
+        .join("");
     return `<section class="cc-page" data-cc-page="settings">
     <div class="cc-card cc-collapsible" id="cc-automation-settings">
         <div class="cc-card-head cc-automation-heading">
@@ -280,45 +385,103 @@ function settingsPage(){
         </div>
         </div>
     </div>
-</section>`;}
+</section>`;
+}
 
 /* ===== Chrome binding ===== */
-function bindPanelChrome(){
-    document.getElementById(ID.close)?.addEventListener("click",closePanel);
-    document.getElementById(ID.overlay)?.addEventListener("cancel",(event)=>event.preventDefault());
+function bindPanelChrome() {
+    document.getElementById(ID.close)?.addEventListener("click", closePanel);
+    document
+        .getElementById(ID.overlay)
+        ?.addEventListener("cancel", (event) => event.preventDefault());
     // Sidebar events are bound by settings-ui.js after loading settings.html
-    document.querySelectorAll(".cc-tab").forEach(tab=>{tab.addEventListener("click",()=>{
-        const tgt=tab.dataset.ccTab; if(!tgt)return;
-        document.querySelectorAll(".cc-tab").forEach(t=>t.classList.remove("active"));
-        document.querySelectorAll(".cc-page").forEach(p=>p.classList.remove("active"));
-        tab.classList.add("active");
-        document.querySelector(`.cc-page[data-cc-page="${tgt}"]`)?.classList.add("active");
-    });});
-    document.querySelectorAll(".cc-theme-btn").forEach(btn=>{btn.addEventListener("click",()=>{applyTheme(btn.dataset.theme);updateSettings({themeId:btn.dataset.theme});});});
-    // Collapsible cards
-    document.querySelectorAll(".cc-collapse-toggle").forEach(toggle=>{toggle.addEventListener("click",()=>{const card=toggle.closest(".cc-collapsible");if(card)card.classList.toggle("cc-collapsed");});});
-    // Style patch visual description
-    document.getElementById("cc-style-patch")?.addEventListener("change",updateStylePatchDesc);
-    setTimeout(updateStylePatchDesc,100);
-    document.getElementById("cc-fetch-models")?.addEventListener("click",async()=>{
-        const{fetchAvailableModels,notify}=await import("../utils.js");
-        const url=document.getElementById("cc-provider-url")?.value, key=document.getElementById("cc-provider-key")?.value;
-        const mi=document.getElementById("cc-provider-model"), ml=document.getElementById("cc-model-list");
-        try{const models=await fetchAvailableModels(url,key);if(!models.length){notify("warning","未找到可用模型");return;}
-            if(ml){ml.innerHTML=models.map(m=>`<option value="${m}">${m}</option>`).join("");ml.style.display="";ml.value=mi?.value||models[0];
-                if(mi){mi.value=ml.value;mi.dispatchEvent(new Event("change",{bubbles:true}));}
-                ml.onchange=()=>{if(mi){mi.value=ml.value;mi.dispatchEvent(new Event("change",{bubbles:true}));}};}
-            notify("success",`获取到 ${models.length} 个模型`);
-        }catch(err){notify("error",`获取模型失败: ${err.message}`);}
+    document.querySelectorAll(".cc-tab").forEach((tab) => {
+        tab.addEventListener("click", () => {
+            const tgt = tab.dataset.ccTab;
+            if (!tgt) return;
+            document
+                .querySelectorAll(".cc-tab")
+                .forEach((t) => t.classList.remove("active"));
+            document
+                .querySelectorAll(".cc-page")
+                .forEach((p) => p.classList.remove("active"));
+            tab.classList.add("active");
+            document
+                .querySelector(`.cc-page[data-cc-page="${tgt}"]`)
+                ?.classList.add("active");
+        });
     });
+    document.querySelectorAll(".cc-theme-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+            applyTheme(btn.dataset.theme);
+            updateSettings({ themeId: btn.dataset.theme });
+        });
+    });
+    // Collapsible cards
+    document.querySelectorAll(".cc-collapse-toggle").forEach((toggle) => {
+        toggle.addEventListener("click", () => {
+            const card = toggle.closest(".cc-collapsible");
+            if (card) card.classList.toggle("cc-collapsed");
+        });
+    });
+    // Style patch visual description
+    document
+        .getElementById("cc-style-patch")
+        ?.addEventListener("change", updateStylePatchDesc);
+    setTimeout(updateStylePatchDesc, 100);
+    document
+        .getElementById("cc-fetch-models")
+        ?.addEventListener("click", async () => {
+            const { fetchAvailableModels, notify } =
+                await import("../utils.js");
+            const url = document.getElementById("cc-provider-url")?.value,
+                key = document.getElementById("cc-provider-key")?.value;
+            const mi = document.getElementById("cc-provider-model"),
+                ml = document.getElementById("cc-model-list");
+            try {
+                const models = await fetchAvailableModels(url, key);
+                if (!models.length) {
+                    notify("warning", "未找到可用模型");
+                    return;
+                }
+                if (ml) {
+                    ml.innerHTML = models
+                        .map((m) => `<option value="${m}">${m}</option>`)
+                        .join("");
+                    ml.style.display = "";
+                    ml.value = mi?.value || models[0];
+                    if (mi) {
+                        mi.value = ml.value;
+                        mi.dispatchEvent(
+                            new Event("change", { bubbles: true }),
+                        );
+                    }
+                    ml.onchange = () => {
+                        if (mi) {
+                            mi.value = ml.value;
+                            mi.dispatchEvent(
+                                new Event("change", { bubbles: true }),
+                            );
+                        }
+                    };
+                }
+                notify("success", `获取到 ${models.length} 个模型`);
+            } catch (err) {
+                notify("error", `获取模型失败: ${err.message}`);
+            }
+        });
 }
 
 const STYLE_PATCH_DESCS = {
-    "none":          "不额外修改总结风格，使用主预设的默认输出。",
-    "light-natural": "轻松自然 — 日常、玩笑、温馨场景保持轻松语气，不强行写得沉重冷硬。",
-    "dense-archive": "细节存档 — 高保真详细记录，尽量多保留动作细节、对话核心和条件内容。",
-    "plot-skeleton": "剧情骨架 — 突出推进链：情报、线索、任务、权力变化，跳过氛围和闲聊。",
-    "rp-friendly":   "续演友好 — 低存在感记录，只保留续写真正需要记住的信息，不压住角色表演。",
+    none: "不额外修改总结风格，使用主预设的默认输出。",
+    "light-natural":
+        "轻松自然 — 日常、玩笑、温馨场景保持轻松语气，不强行写得沉重冷硬。",
+    "dense-archive":
+        "细节存档 — 高保真详细记录，尽量多保留动作细节、对话核心和条件内容。",
+    "plot-skeleton":
+        "剧情骨架 — 突出推进链：情报、线索、任务、权力变化，跳过氛围和闲聊。",
+    "rp-friendly":
+        "续演友好 — 低存在感记录，只保留续写真正需要记住的信息，不压住角色表演。",
 };
 
 function updateStylePatchDesc() {
@@ -330,19 +493,26 @@ function updateStylePatchDesc() {
 
 /* ===== Fullscreen editor (shared) ===== */
 
-export function openFullscreenEditor(text, onApply, title = "全屏编辑", { search = false } = {}) {
+export function openFullscreenEditor(
+    text,
+    onApply,
+    title = "全屏编辑",
+    { search = false } = {},
+) {
     const modal = document.getElementById(ID.modal);
     if (!modal) return;
     let overlay = modal.querySelector(".cc-fs-overlay");
     if (overlay) overlay.remove();
 
-    const searchHtml = search ? `
+    const searchHtml = search
+        ? `
         <div class="cc-fs-search">
             <input class="cc-input" data-cc-fs="search-input" type="text" placeholder="搜索…">
             <button class="cc-btn cc-btn-sm" data-cc-fs="search-prev" title="上一个"><i class="fa-solid fa-chevron-up"></i></button>
             <button class="cc-btn cc-btn-sm" data-cc-fs="search-next" title="下一个"><i class="fa-solid fa-chevron-down"></i></button>
             <span class="cc-search-count" data-cc-fs="search-count"></span>
-        </div>` : "";
+        </div>`
+        : "";
 
     overlay = document.createElement("div");
     overlay.className = "cc-fs-overlay";
@@ -361,10 +531,14 @@ export function openFullscreenEditor(text, onApply, title = "全屏编辑", { se
     const fsTA = overlay.querySelector(".cc-fs-textarea");
     fsTA.value = text;
     requestAnimationFrame(() => fsTA.focus());
-    overlay.querySelector("[data-cc-fs=cancel]").addEventListener("click", () => overlay.remove());
-    overlay.querySelector("[data-cc-fs=apply]").addEventListener("click", () => {
-        if (onApply(fsTA.value) !== false) overlay.remove();
-    });
+    overlay
+        .querySelector("[data-cc-fs=cancel]")
+        .addEventListener("click", () => overlay.remove());
+    overlay
+        .querySelector("[data-cc-fs=apply]")
+        .addEventListener("click", () => {
+            if (onApply(fsTA.value) !== false) overlay.remove();
+        });
 
     if (search) {
         bindFsSearch(overlay, fsTA);
@@ -375,31 +549,62 @@ function bindFsSearch(overlay, ta) {
     const input = overlay.querySelector("[data-cc-fs=search-input]");
     const countEl = overlay.querySelector("[data-cc-fs=search-count]");
     if (!input) return;
-    let lastText = "", lastPos = -1;
+    let lastText = "",
+        lastPos = -1;
 
     const doSearch = (dir) => {
         const q = input.value.trim();
-        if (!q) { lastPos = -1; lastText = ""; if (countEl) countEl.textContent = ""; return; }
-        const tLow = ta.value.toLowerCase(), qLow = q.toLowerCase();
+        if (!q) {
+            lastPos = -1;
+            lastText = "";
+            if (countEl) countEl.textContent = "";
+            return;
+        }
+        const tLow = ta.value.toLowerCase(),
+            qLow = q.toLowerCase();
         const matches = [];
         let p = -1;
         while ((p = tLow.indexOf(qLow, p + 1)) !== -1) matches.push(p);
-        if (!matches.length) { if (countEl) countEl.textContent = "无匹配"; lastPos = -1; return; }
-        if (q !== lastText) { lastPos = -1; lastText = q; }
+        if (!matches.length) {
+            if (countEl) countEl.textContent = "无匹配";
+            lastPos = -1;
+            return;
+        }
+        if (q !== lastText) {
+            lastPos = -1;
+            lastText = q;
+        }
         let idx;
-        if (dir === "next") { idx = matches.findIndex(m => m > lastPos); if (idx === -1) idx = 0; }
-        else { idx = -1; for (let i = matches.length - 1; i >= 0; i--) { if (matches[i] < lastPos) { idx = i; break; } } if (idx === -1) idx = matches.length - 1; }
+        if (dir === "next") {
+            idx = matches.findIndex((m) => m > lastPos);
+            if (idx === -1) idx = 0;
+        } else {
+            idx = -1;
+            for (let i = matches.length - 1; i >= 0; i--) {
+                if (matches[i] < lastPos) {
+                    idx = i;
+                    break;
+                }
+            }
+            if (idx === -1) idx = matches.length - 1;
+        }
         lastPos = matches[idx];
         ta.focus();
         ta.setSelectionRange(lastPos, lastPos + q.length);
         // Scroll
         const mirror = document.createElement("div");
         const st = getComputedStyle(ta);
-        mirror.style.cssText = "position:absolute;top:-9999px;left:-9999px;visibility:hidden;white-space:pre-wrap;word-wrap:break-word;overflow-wrap:break-word;";
-        mirror.style.width = st.width; mirror.style.font = st.font; mirror.style.padding = st.padding;
-        mirror.style.lineHeight = st.lineHeight; mirror.style.boxSizing = st.boxSizing;
+        mirror.style.cssText =
+            "position:absolute;top:-9999px;left:-9999px;visibility:hidden;white-space:pre-wrap;word-wrap:break-word;overflow-wrap:break-word;";
+        mirror.style.width = st.width;
+        mirror.style.font = st.font;
+        mirror.style.padding = st.padding;
+        mirror.style.lineHeight = st.lineHeight;
+        mirror.style.boxSizing = st.boxSizing;
         mirror.textContent = ta.value.substring(0, lastPos);
-        const marker = document.createElement("span"); marker.textContent = "|"; mirror.appendChild(marker);
+        const marker = document.createElement("span");
+        marker.textContent = "|";
+        mirror.appendChild(marker);
         document.body.appendChild(mirror);
         const markerTop = marker.offsetTop;
         document.body.removeChild(mirror);
@@ -407,9 +612,18 @@ function bindFsSearch(overlay, ta) {
         if (countEl) countEl.textContent = `${idx + 1}/${matches.length}`;
     };
 
-    input.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); doSearch(e.shiftKey ? "prev" : "next"); } });
-    overlay.querySelector("[data-cc-fs=search-prev]")?.addEventListener("click", () => doSearch("prev"));
-    overlay.querySelector("[data-cc-fs=search-next]")?.addEventListener("click", () => doSearch("next"));
+    input.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+            e.preventDefault();
+            doSearch(e.shiftKey ? "prev" : "next");
+        }
+    });
+    overlay
+        .querySelector("[data-cc-fs=search-prev]")
+        ?.addEventListener("click", () => doSearch("prev"));
+    overlay
+        .querySelector("[data-cc-fs=search-next]")
+        ?.addEventListener("click", () => doSearch("next"));
 }
 
 function enhanceAllTextareas() {
@@ -438,18 +652,31 @@ function enhanceAllTextareas() {
         btn.innerHTML = `<i class="fa-solid fa-expand"></i>`;
         btn.addEventListener("click", (e) => {
             e.preventDefault();
-            const label = ta.closest(".cc-field")?.querySelector("span")?.textContent || "全屏编辑";
+            const label =
+                ta.closest(".cc-field")?.querySelector("span")?.textContent ||
+                "全屏编辑";
             const useSearch = searchIds.has(id);
             const ownerChatKey = getCurrentChatKey();
-            openFullscreenEditor(ta.value, (newText) => {
-                if (!ta.isConnected || (useSearch && ownerChatKey !== getCurrentChatKey())) {
-                    notify("error", t("automation.reason.editor-target-changed"));
-                    return false;
-                }
-                ta.value = newText;
-                ta.dispatchEvent(new Event("input", { bubbles: true }));
-                ta.dispatchEvent(new Event("change", { bubbles: true }));
-            }, label, { search: useSearch });
+            openFullscreenEditor(
+                ta.value,
+                (newText) => {
+                    if (
+                        !ta.isConnected ||
+                        (useSearch && ownerChatKey !== getCurrentChatKey())
+                    ) {
+                        notify(
+                            "error",
+                            t("automation.reason.editor-target-changed"),
+                        );
+                        return false;
+                    }
+                    ta.value = newText;
+                    ta.dispatchEvent(new Event("input", { bubbles: true }));
+                    ta.dispatchEvent(new Event("change", { bubbles: true }));
+                },
+                label,
+                { search: useSearch },
+            );
         });
         ta.insertAdjacentElement("afterend", btn);
     }
@@ -459,11 +686,40 @@ function enhanceAllTextareas() {
 export { enhanceAllTextareas };
 
 /* ===== Drag ===== */
-function makeDraggable(el,onClick){
-    let d=false,sx,sy,sl,st;
-    el.addEventListener("pointerdown",e=>{d=false;sx=e.clientX;sy=e.clientY;const r=el.getBoundingClientRect();sl=r.left;st=r.top;el.setPointerCapture(e.pointerId);e.preventDefault();});
-    el.addEventListener("pointermove",e=>{if(!el.hasPointerCapture(e.pointerId))return;const dx=e.clientX-sx,dy=e.clientY-sy;if(Math.abs(dx)>4||Math.abs(dy)>4)d=true;if(d){el.dataset.ccDragged="1";el.style.transform="none";el.style.left=`${sl+dx}px`;el.style.top=`${st+dy}px`;el.style.right="auto";el.style.bottom="auto";}});
-    el.addEventListener("pointerup",e=>{el.releasePointerCapture(e.pointerId);if(!d&&onClick)onClick();});
+function makeDraggable(el, onClick) {
+    let d = false,
+        sx,
+        sy,
+        sl,
+        st;
+    el.addEventListener("pointerdown", (e) => {
+        d = false;
+        sx = e.clientX;
+        sy = e.clientY;
+        const r = el.getBoundingClientRect();
+        sl = r.left;
+        st = r.top;
+        el.setPointerCapture(e.pointerId);
+        e.preventDefault();
+    });
+    el.addEventListener("pointermove", (e) => {
+        if (!el.hasPointerCapture(e.pointerId)) return;
+        const dx = e.clientX - sx,
+            dy = e.clientY - sy;
+        if (Math.abs(dx) > 4 || Math.abs(dy) > 4) d = true;
+        if (d) {
+            el.dataset.ccDragged = "1";
+            el.style.transform = "none";
+            el.style.left = `${sl + dx}px`;
+            el.style.top = `${st + dy}px`;
+            el.style.right = "auto";
+            el.style.bottom = "auto";
+        }
+    });
+    el.addEventListener("pointerup", (e) => {
+        el.releasePointerCapture(e.pointerId);
+        if (!d && onClick) onClick();
+    });
 }
 
 function resolveMobileTriggerTop() {
@@ -487,7 +743,9 @@ function positionTrigger(trigger, { force = false } = {}) {
         return;
     }
 
-    const isMobile = globalThis.matchMedia?.("(max-width: 720px)")?.matches || globalThis.innerWidth <= 720;
+    const isMobile =
+        globalThis.matchMedia?.("(max-width: 720px)")?.matches ||
+        globalThis.innerWidth <= 720;
     trigger.style.left = "auto";
     trigger.style.transform = "none";
 
@@ -504,7 +762,13 @@ function positionTrigger(trigger, { force = false } = {}) {
 }
 
 /* ===== CSS ===== */
-function injectStyles(){if(document.getElementById(ID.style))return;const s=document.createElement("style");s.id=ID.style;s.textContent=CSS;document.head.appendChild(s);}
+function injectStyles() {
+    if (document.getElementById(ID.style)) return;
+    const s = document.createElement("style");
+    s.id = ID.style;
+    s.textContent = CSS;
+    document.head.appendChild(s);
+}
 
 const CSS = `
 /* Standalone reminder action; toastr provides the notice background. */

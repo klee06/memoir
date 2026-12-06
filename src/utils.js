@@ -31,9 +31,55 @@ export function normalizeChatCompletionsUrl(apiUrl) {
  * Show a toast notification via SillyTavern's toastr.
  */
 export function notify(type, message) {
-    if (globalThis.toastr?.[type]) {
-        globalThis.toastr[type](message);
+    // 兼容原有的调用，但用我们自己的高定 DOM
+    const toast = document.createElement("div");
+    toast.className = "memoir-custom-toast";
+
+    // 根据类型设置颜色
+    let bgColor = "#3b82f6"; // 默认蓝
+    if (type === "warning") bgColor = "#f59e0b"; // 黄
+    if (type === "error") bgColor = "#ef4444"; // 红
+    if (type === "success") bgColor = "#22c55e"; // 绿
+
+    toast.style.cssText = `
+        position: fixed;
+        top: 20px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 2147483647 !important;
+        background: ${bgColor};
+        color: white;
+        padding: 12px 24px;
+        border-radius: 8px;
+        box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+        font-family: sans-serif;
+        font-size: 15px;
+        text-align: center;
+        max-width: 90%;
+        pointer-events: none;
+        transition: opacity 0.5s;
+        line-height: 1.5;
+    `;
+    toast.innerHTML = `<span>${message}</span>`;
+
+    // 挂载并强行置顶
+    const dialog = document.getElementById("cc-overlay");
+    if (dialog && dialog.open) {
+        dialog.appendChild(toast);
+        const onDialogClose = () => {
+            dialog.removeEventListener("close", onDialogClose);
+            if (toast.parentNode === dialog) document.body.appendChild(toast);
+        };
+        dialog.addEventListener("close", onDialogClose);
+    } else {
+        document.body.appendChild(toast);
     }
+
+    // 自动消失逻辑
+    setTimeout(() => {
+        toast.style.opacity = "0";
+        setTimeout(() => toast.remove(), 500);
+    }, 4000);
 }
 
 /**

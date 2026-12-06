@@ -192,8 +192,8 @@ export function mountReminders(runtime) {
                         return present(
                             { chatKey, type: "review", id: draft.id },
                             t(key, {
-                                start: draft.range.startMes + 1,
-                                end: draft.range.endMes + 1,
+                                start: draft.range.startMes,
+                                end: draft.range.endMes,
                             }),
                             "workspace",
                         );
@@ -294,6 +294,10 @@ export function mountReminders(runtime) {
 }
 // 👈总结提示通知小熊猫改（最终完美版，关面板绝不消失）
 export function notifySummaryStatus(status, payload = {}) {
+    // 🚨 1. 杀光所有的原生弹窗和旧弹窗
+    document.querySelectorAll("#toast-container .toast").forEach(el => el.remove());
+    document.querySelectorAll(".memoir-custom-toast").forEach(el => el.remove());
+
     const start = payload.range
         ? (payload.range.startMes ?? payload.range.startFloor)
         : null;
@@ -315,6 +319,14 @@ export function notifySummaryStatus(status, payload = {}) {
         title = "Memoir 自动化失败";
         message = `总结 ${rangeText} 失败：${reasonText}${codeText}`;
         bgColor = "#ef4444"; // 红色
+
+        // 🚨 核心特判：如果是因为没点一键迁移引起的，改成黄色友好提示
+        if (payload.code === "stale-tab") {
+            title = "Memoir 提示";
+            message =
+                "请先在【总结区】点击【✨ 一键拉取原聊天记忆】，再进行总结操作哦。";
+            bgColor = "#f59e0b"; // 黄色
+        }
     } else if (status === "success") {
         if (payload.mode === "draft") {
             message = `总结 ${rangeText} 成功！草稿已生成，请点击面板进入审查。`;
@@ -325,11 +337,6 @@ export function notifySummaryStatus(status, payload = {}) {
         }
         bgColor = "#22c55e"; // 绿色
     }
-
-    // 清除之前的弹窗
-    document
-        .querySelectorAll(".memoir-custom-toast")
-        .forEach((el) => el.remove());
 
     const toast = document.createElement("div");
     toast.className = "memoir-custom-toast";
@@ -347,43 +354,34 @@ export function notifySummaryStatus(status, payload = {}) {
         font-family: sans-serif;
         font-size: 15px;
         text-align: center;
-        max-width: 90%;
+        max-width: 400px;
         pointer-events: none;
         transition: opacity 0.5s;
     `;
     toast.innerHTML = `
-        <strong style="display:block; margin-bottom: 4px;">${title}</strong>
-        <span>${message}</span>
+        <strong style="display:block; margin-bottom: 4px; font-size: 16px;">${title}</strong>
+        <span style="line-height: 1.4;">${message}</span>
     `;
 
     const dialog = document.getElementById("cc-overlay");
-
     if (dialog && dialog.open) {
-        // 1. 塞进 dialog，保证绝对可见
         dialog.appendChild(toast);
-
-        // 2. 🚨 核心监听：监听 dialog 的 close 事件
         const onDialogClose = () => {
             dialog.removeEventListener("close", onDialogClose);
-            // 如果弹窗还在 dialog 里，赶紧把它偷到 body 上，防止被销毁
-            if (toast.parentNode === dialog) {
-                document.body.appendChild(toast);
-            }
+            if (toast.parentNode === dialog) document.body.appendChild(toast);
         };
         dialog.addEventListener("close", onDialogClose);
     } else {
-        // 如果面板没打开，直接挂在 body 上
         document.body.appendChild(toast);
     }
 
-    // 👇 悬停暂停，移开继续，以及点击复制功能
     let timeoutId;
-    let remainingTime = 4000; // 👈 这里改成 4000，统一 4 秒后消失
+    let remainingTime = 4000;
     let startTime = Date.now();
 
     const closeToast = () => {
         toast.style.opacity = "0";
-        setTimeout(() => toast.remove(), 500);
+        setTimeout(() => { toast.remove(); }, 500);
     };
 
     const startTimer = () => {
@@ -396,20 +394,18 @@ export function notifySummaryStatus(status, payload = {}) {
         remainingTime -= Date.now() - startTime;
     };
 
-    // 鼠标放上去不消失，移开继续倒计时
     toast.addEventListener("mouseenter", pauseTimer);
     toast.addEventListener("mouseleave", () => {
         if (remainingTime > 0) startTimer();
     });
 
-    // 点击弹窗即可复制错误信息
-    toast.style.pointerEvents = "auto"; // 必须开启，否则无法点击
+    toast.style.pointerEvents = "auto";
     toast.style.cursor = "pointer";
     toast.addEventListener("click", () => {
         const copyText = `【${title}】\n${message}`;
         navigator.clipboard.writeText(copyText).then(() => {
             const originalBg = toast.style.background;
-            toast.style.background = "#4b5563"; // 变灰表示复制成功
+            toast.style.background = "#4b5563";
             toast.innerHTML = `<strong>✅ 已复制到剪贴板</strong><span>${message}</span>`;
             setTimeout(() => {
                 toast.style.background = originalBg;
@@ -418,6 +414,5 @@ export function notifySummaryStatus(status, payload = {}) {
         });
     });
 
-    // 启动自动消失倒计时
     startTimer();
 }

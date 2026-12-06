@@ -86,13 +86,16 @@ export function bindDraftPanel() {
                     });
                 });
             } catch (error) {
-                preview.textContent = `${t("draft.generateFailed")}\n${translateOperationError(error)}`;
-
-                // 👇 新增：生成失败，弹出错误代码
-                notifySummaryStatus("failed", {
-                    reason: error.message || translateOperationError(error),
-                    code: error.status || error.code,
-                });
+                if (
+                    error.code === "stale-tab" ||
+                    error.message?.includes("stale-tab")
+                ) {
+                    preview.textContent =
+                        "请先在【总结区】点击【✨ 一键拉取原聊天记忆】，再进行总结操作。";
+                } else {
+                    preview.textContent = `${t("draft.generateFailed")}\n${translateOperationError(error)}`;
+                }
+                // ... 弹窗逻辑也可以考虑把红字过滤掉
             }
         });
 
@@ -119,6 +122,13 @@ export function bindDraftPanel() {
                         refreshSegmentsPanel();
                         fillSuggestedDraftRange();
                         notify("success", t("toast.draftApproved"));
+                        // 👇 小熊猫：自动续杯！如果是自动模式，保存后立刻唤醒下一轮
+                        const runtime = getAutomationRuntime();
+                        if (runtime && runtime.state().mode !== "manual") {
+                            runtime.state().paused = false;
+                            runtime.state().reason = "";
+                            runtime.schedule(); // 自动调度
+                        }
                     },
                     { invalidate: true },
                 );

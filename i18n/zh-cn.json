@@ -218,7 +218,7 @@
   "automation.reason.capability-unavailable": "当前环境缺少安全自动执行所需的聊天、保存或浏览器锁能力，请使用半自动。",
   "automation.reason.locks-unavailable": "浏览器不支持排他锁，请使用半自动。",
   "automation.reason.another-tab": "另一页面正在处理此聊天，请稍后恢复。",
-  "automation.reason.stale-tab": "本页与已保存聊天不一致，请刷新后核对。",
+  "automation.reason.stale-tab": "检测到您尚未继承原聊天记忆。请前往【总结区】点击上方【✨ 一键拉取原聊天记忆】后再继续操作。",
   "automation.reason.read-failed": "无法读取已保存聊天，任务已停止。",
   "automation.reason.save-unconfirmed": "保存结果尚未确认，未继续自动隐藏。请核对中断操作。",
   "automation.reason.fusion-invalid-range": "融合序号或楼层标题与已采用范围不一致。请恢复原楼层标题，并选择已有总结块。",
