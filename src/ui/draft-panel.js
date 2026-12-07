@@ -85,17 +85,29 @@ export function bindDraftPanel() {
                         mode: "draft",
                     });
                 });
+                // 🚨 小熊猫：人工确认后，立即无脑唤醒下一批
+                const runtime = getAutomationRuntime();
+                if (runtime && runtime.state().mode !== "manual") {
+                    runtime.state().paused = false;
+                    runtime.state().reason = "";
+                    runtime.run(); // 👈 注意：这里用 run()，不要用 schedule，直接干！
+                }
             } catch (error) {
-                if (
+                const isStale =
                     error.code === "stale-tab" ||
-                    error.message?.includes("stale-tab")
-                ) {
-                    preview.textContent =
-                        "请先在【总结区】点击【✨ 一键拉取原聊天记忆】，再进行总结操作。";
+                    error.message?.includes("stale-tab");
+                const store = getCumulativeSummary();
+
+                if (isStale && !store) {
+                    preview.textContent = "正在初始化，请稍候...";
                 } else {
                     preview.textContent = `${t("draft.generateFailed")}\n${translateOperationError(error)}`;
+                    // 🚨 这里统一下发给前台弹窗！如果是真报错或者是分支，都会带错误代码弹出
+                    notifySummaryStatus("failed", {
+                        reason: error.message || translateOperationError(error),
+                        code: error.code || "UNKNOWN",
+                    });
                 }
-                // ... 弹窗逻辑也可以考虑把红字过滤掉
             }
         });
 
@@ -122,12 +134,13 @@ export function bindDraftPanel() {
                         refreshSegmentsPanel();
                         fillSuggestedDraftRange();
                         notify("success", t("toast.draftApproved"));
-                        // 👇 小熊猫：自动续杯！如果是自动模式，保存后立刻唤醒下一轮
+
+                        // 🚨 小熊猫：自动续杯！
                         const runtime = getAutomationRuntime();
                         if (runtime && runtime.state().mode !== "manual") {
                             runtime.state().paused = false;
                             runtime.state().reason = "";
-                            runtime.schedule(); // 自动调度
+                            runtime.schedule("manual-continue-" + Date.now());
                         }
                     },
                     { invalidate: true },
@@ -136,7 +149,6 @@ export function bindDraftPanel() {
                 notify("error", translateOperationError(error));
             }
         });
-
     document
         .getElementById("cc-reject-draft")
         ?.addEventListener("click", async () => {

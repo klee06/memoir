@@ -102,7 +102,7 @@
 
   "status.chatId": "当前聊天",
   "status.chatIdNone": "（无）",
-  "status.messageCount": "消息总数",
+  "status.messageCount": "当前最高楼层",
   "status.draftCount": "待确认",
   "status.activeDraft": "当前待确认",
   "status.activeDraftNone": "（无）",

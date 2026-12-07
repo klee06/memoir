@@ -1,4 +1,3 @@
-import { notifySummaryStatus } from "../ui/reminder-ui.js";
 import {
     appendSummaryToStore,
     compactDraft,
@@ -6,6 +5,7 @@ import {
     sameSummary,
     summarySnapshot,
 } from "../state/automation-store.js";
+import { notifySummaryStatus } from "../ui/reminder-ui.js";
 import {
     automationError,
     sourceSignature,
@@ -219,6 +219,14 @@ export function createAutomationActions({
             "completed",
             journal.hiddenIndexes.length ? "hiding" : "saved",
         );
+        // 🚨 小熊猫：自动续杯核心！
+        const currentConfig = currentState();
+        if (currentConfig.mode === "auto-approve" && !currentConfig.paused) {
+            setTimeout(() => {
+                const service = getAutomationRuntime();
+                if (service) service.schedule("auto-resume-" + Date.now());
+            }, 500);
+        }
     }
 
     async function commit(target, draft, before, assertValid = () => {}) {
@@ -314,6 +322,17 @@ export function createAutomationActions({
             }
             await saveState(target);
             notifySummaryStatus("success", { range, mode: "draft" });
+
+            // 🚨 小熊猫：草稿模式如果没暂停，无条件排个队，下次变动立刻查
+            if (config.mode === "draft" && !config.paused) {
+                setTimeout(() => {
+                    const service = getAutomationRuntime();
+                    if (service) {
+                        // 带上 Date.now()，无视 lastTrigger 的拦截！
+                        service.schedule("draft-resume-" + Date.now());
+                    }
+                }, 100); // 改成 100 毫秒，等酒馆存完盘立刻触发
+            }
             return;
         }
         const guard = () => {
@@ -330,7 +349,7 @@ export function createAutomationActions({
         const journal = await commit(target, draft, snapshot, guard);
         // The journal itself changes the permission signature after adoption.
         await finish(target, journal, assertValid);
-            notifySummaryStatus("success", { range, mode: "auto-approve" });
+        notifySummaryStatus("success", { range, mode: "auto-approve" });
     }
 
     async function recover(target) {
@@ -535,10 +554,28 @@ export function createAutomationService({
     }
 
     async function execute() {
+        console.log("【Memoir】收到执行指令,开始检查楼层...");
         const target = host.identity();
         if (!target || active || manualBusy || host.busy() || isEditing())
             return;
         const config = state();
+        // 🚨 小熊猫：只要不是手动模式，且不是你自己点的暂停，强行解除一切封锁！
+        if (config.mode !== "manual" && config.reason !== "user-paused") {
+            config.paused = false;
+            config.reason = "";
+            config.status = "idle";
+            if (config.pending) config.pending = null;
+            if (
+                config.journal &&
+                !["completed", "undone", "invalidated"].includes(
+                    config.journal.phase,
+                )
+            ) {
+                config.journal = null;
+            }
+        }
+
+        // 剩下的正常拦截（尊重你手动的暂停）
         if (
             config.mode === "manual" ||
             config.paused ||
@@ -548,19 +585,7 @@ export function createAutomationService({
                 !["completed", "undone", "invalidated"].includes(
                     config.journal.phase,
                 ))
-        )
-            return;
-        if (config.schemaVersion !== 1) return;
-        if (
-            selectAutomaticRange(
-                host.context().chat,
-                getStore().approvedRanges || [],
-                config,
-                ignoreSymbol,
-            ).reason === "waiting"
         ) {
-            config.status = "waiting";
-            notify();
             return;
         }
         const reason = !host.capable()
@@ -764,16 +789,43 @@ export function createAutomationService({
         schedule(trigger) {
             if (trigger && trigger === lastTrigger) return;
             if (trigger) lastTrigger = trigger;
+
+            // 先清除以前排队的定时器，防止重复触发
             clearTimeout(timer);
             const scheduledEpoch = epoch;
-            const check = () => {
+
+            // 延迟 0.1 秒（100毫秒）执行，让出主线程给酒馆去存盘，避免并发冲突
+            timer = setTimeout(() => {
                 timer = null;
                 if (scheduledEpoch !== epoch) return;
-                if (host.busy() || active || manualBusy)
-                    timer = setTimeout(check, 350);
-                else void run();
-            };
-            timer = setTimeout(check, 350);
+
+                // 如果插件正在干别的、或者暂停、或者待确认，直接跳过
+                const config = state();
+                if (
+                    active ||
+                    manualBusy ||
+                    host.busy() ||
+                    config.mode === "manual" ||
+                    config.paused ||
+                    config.pending ||
+                    hasDraft()
+                ) {
+                    return;
+                }
+
+                // 检查当前楼层是否满足条件
+                const selected = selectAutomaticRange(
+                    host.context().chat,
+                    getStore().approvedRanges || [],
+                    config,
+                    ignoreSymbol,
+                );
+
+                // 如果状态不是 waiting，立刻开跑
+                if (selected.reason !== "waiting") {
+                    void run();
+                }
+            }, 500); // 👈 毫秒单位，100 毫秒后执行
         },
         chatChanged() {
             cancel();

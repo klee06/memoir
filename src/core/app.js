@@ -1,26 +1,37 @@
-import { eventSource, event_types } from "/script.js";
-import * as hostCore from "/script.js";
-import * as hostChats from "/scripts/chats.js";
 import { initializeI18n } from "../i18n.js";
-import { loadSettings, getSettings } from "../state/settings-store.js";
-import { buildAndMountPanel } from "../ui/panel.js";
-import { mountSettingsUi, refreshInjectionCompatibility } from "../ui/settings-ui.js";
-import { refreshInjectionDepthControl } from "../ui/injection-depth-control.js";
-import { syncInjectionPrompt, getInjectionReadiness } from "../services/injection-service.js";
-import { syncSegmentStaleState } from "../services/stale-detection-service.js";
-import { refreshStatusPanel } from "../ui/status-panel.js";
-import { refreshSegmentsPanel } from "../ui/segments-panel.js";
-import { registerLauncher } from "../ui/launcher.js";
-import { fillSuggestedDraftRange } from "../ui/draft-panel.js";
-import { getChatMessages, getSafeContext, ensureChatStore } from "./context.js";
-import { debounce } from "../utils.js";
-import { createAutomationHost } from "../services/automation-host-adapter.js";
-import { createAutomationService, createAutomationActions, setAutomationRuntime } from "../services/automation-service.js";
-import { generateDraftForRange } from "../services/summary-draft-service.js";
 import { getCurrentDraft } from "../services/approval-service.js";
-import { hasUnsavedSummaryEdits } from "../ui/segments-panel.js";
+import { createAutomationHost } from "../services/automation-host-adapter.js";
+import {
+    createAutomationActions,
+    createAutomationService,
+    setAutomationRuntime,
+} from "../services/automation-service.js";
+import {
+    getInjectionReadiness,
+    syncInjectionPrompt,
+} from "../services/injection-service.js";
+import { syncSegmentStaleState } from "../services/stale-detection-service.js";
+import { generateDraftForRange } from "../services/summary-draft-service.js";
+import { getSettings, loadSettings } from "../state/settings-store.js";
 import { mountAutomationUi, refreshAutomationUi } from "../ui/automation-ui.js";
+import { fillSuggestedDraftRange } from "../ui/draft-panel.js";
+import { refreshInjectionDepthControl } from "../ui/injection-depth-control.js";
+import { registerLauncher } from "../ui/launcher.js";
+import { buildAndMountPanel } from "../ui/panel.js";
 import { mountReminders, scheduleReminderCheck } from "../ui/reminder-ui.js";
+import {
+    hasUnsavedSummaryEdits,
+    refreshSegmentsPanel,
+} from "../ui/segments-panel.js";
+import {
+    mountSettingsUi,
+    refreshInjectionCompatibility,
+} from "../ui/settings-ui.js";
+import { refreshStatusPanel } from "../ui/status-panel.js";
+import { ensureChatStore, getChatMessages, getSafeContext } from "./context.js";
+import * as hostCore from "/script.js";
+import { eventSource, event_types } from "/script.js";
+import * as hostChats from "/scripts/chats.js";
 
 let initialized = false;
 let hiddenMessageObserver = null;
@@ -40,20 +51,46 @@ export async function initializeApp() {
     buildAndMountPanel();
     await registerLauncher();
     await mountSettingsUi();
-    const host = createAutomationHost({ getContext: getSafeContext, isGenerating: hostCore.isGenerating,
+
+    const host = createAutomationHost({
+        getContext: getSafeContext,
+        isGenerating: hostCore.isGenerating,
         isSaving: () => hostCore.isChatSaving === true,
-        hideRange: hostChats.hideChatMessageRange });
-    const actions = createAutomationActions({ host, getStore: ensureChatStore, getSettings,
-        generate: generateDraftForRange, syncInjection: syncInjectionPrompt,
-        canInject: getInjectionReadiness, isEditing: hasUnsavedSummaryEdits });
-    automation = createAutomationService({ host, getStore: ensureChatStore, getSettings,
-        hasDraft: getCurrentDraft, isEditing: hasUnsavedSummaryEdits,
-        onChange: () => { refreshAutomationUi(); scheduleReminderCheck(); },
-        processRange: actions.processRange, actions, ignoreSymbol: Symbol.for("ignore") });
+        hideRange: hostChats.hideChatMessageRange,
+    });
+
+    const actions = createAutomationActions({
+        host,
+        getStore: ensureChatStore,
+        getSettings,
+        generate: generateDraftForRange,
+        syncInjection: syncInjectionPrompt,
+        canInject: getInjectionReadiness,
+        isEditing: hasUnsavedSummaryEdits,
+    });
+
+    automation = createAutomationService({
+        host,
+        getStore: ensureChatStore,
+        getSettings,
+        hasDraft: getCurrentDraft,
+        isEditing: hasUnsavedSummaryEdits,
+        onChange: () => {
+            refreshAutomationUi();
+            scheduleReminderCheck();
+        },
+        processRange: actions.processRange,
+        actions,
+        ignoreSymbol: Symbol.for("ignore"),
+    });
+
     setAutomationRuntime(automation);
     mountAutomationUi(automation);
+
     const disposeReminders = mountReminders(automation);
     globalThis.addEventListener("pagehide", disposeReminders, { once: true });
+
+    // 🚨 必须等上面全部初始化完毕，才能注册事件
     registerEventHandlers();
 
     await syncInjectionPrompt();
@@ -61,40 +98,113 @@ export async function initializeApp() {
     refreshSegmentsPanel();
     fillSuggestedDraftRange();
 
+    // 🚨 进窗口强行解封（延迟 1 秒，等底层数据全部加载稳定后执行）
+    setTimeout(() => {
+        const config = automation.state();
+        if (config.mode !== "manual") {
+            config.paused = false;
+            config.reason = "";
+            config.status = "idle";
+
+            // 🚨 强行把底层的脏数据洗掉
+            if (config.pending) config.pending = null;
+
+            // 触发 UI 更新
+            refreshAutomationUi();
+            automation.schedule("init-force-" + Date.now());
+        }
+    }, 1000);
+
     initialized = true;
 }
-
 function registerEventHandlers() {
-    eventSource.on(event_types.CHAT_CHANGED, () => { automation.chatChanged(); refreshAutomationUi(true); });
-    for (const type of [event_types.MESSAGE_SENT, event_types.MESSAGE_UPDATED, event_types.MESSAGE_DELETED,
-        event_types.MESSAGE_SWIPED, event_types.GENERATION_STOPPED]) {
-        eventSource.on(type, () => automation.cancel());
-    }
-    eventSource.on(event_types.GENERATION_STARTED, (_type, _options, dryRun) => { if (!dryRun) automation.cancel(); });
-    eventSource.on(event_types.MESSAGE_RECEIVED, (index, type) => {
-        const message = getChatMessages()[index];
-        if (["normal", "continue", "swipe", "regenerate"].includes(type) && message &&
-            !message.is_user && !message.is_system && String(message.mes || "").trim()) {
-            automation.schedule(`${automation.host.identity()?.key}:${index}:${message.swipe_id ?? 0}:${message.mes}`);
-        }
+    eventSource.on(event_types.CHAT_CHANGED, () => {
+        automation.chatChanged();
+        refreshAutomationUi(true);
     });
-    globalThis.addEventListener("pagehide", () => automation.dispose());
-    const debouncedChatChanged = debounce(handleChatChanged, 300);
-    eventSource.on(event_types.CHAT_CHANGED, debouncedChatChanged);
-    eventSource.on(event_types.MESSAGE_DELETED, debouncedChatChanged);
-    eventSource.on(event_types.MESSAGE_UPDATED, debouncedChatChanged);
-    eventSource.on(event_types.MESSAGE_SWIPED, debouncedChatChanged);
-    eventSource.on(event_types.MESSAGE_SENT, handleChatChanged);
-    eventSource.on(event_types.MESSAGE_RECEIVED, handleChatChanged);
-    eventSource.on(event_types.OAI_PRESET_CHANGED_AFTER, handleOpenAiPresetChanged);
-    for (const type of [event_types.MAIN_API_CHANGED, event_types.CHATCOMPLETION_MODEL_CHANGED,
-        event_types.PRESET_CHANGED, event_types.SETTINGS_UPDATED]) {
+
+    // 🚨 终极唤醒：只要楼层有任何增删改，立刻强制检查！
+    const forceCheck = () => {
+        automation.cancel();
+        const config = automation.state();
+
+        // 强行清灰（防幽灵状态）
+        if (config.mode !== "manual") {
+            config.paused = false;
+            config.reason = "";
+            config.status = "idle";
+            if (config.pending) config.pending = null;
+            if (
+                config.journal &&
+                !["completed", "undone", "invalidated"].includes(
+                    config.journal.phase,
+                )
+            ) {
+                config.journal = null;
+            }
+        }
+
+        // 🚨 核心大招：3次黄金试探（每次间隔 0.5 秒）
+        const tryRun = (retryCount = 0) => {
+            // 如果酒馆还在重载风暴中
+            if (automation.host.busy()) {
+                // 如果试探了 3 次（1.5 秒）还在忙，直接放弃，等下次事件唤醒
+                if (retryCount >= 3) {
+                    console.log("【Memoir】试探3次，底层仍在重载，放弃本轮。");
+                    return;
+                }
+                setTimeout(() => tryRun(retryCount + 1), 500);
+                return;
+            }
+
+            // 只要酒馆不忙了，立刻一脚踹开门
+            if (config.mode !== "manual") {
+                automation.run();
+            } else {
+                automation.schedule("force-" + Date.now());
+            }
+        };
+
+        // 延迟 100 毫秒启动第一次试探
+        setTimeout(() => tryRun(0), 100);
+    };
+
+    // 把酒馆里所有能改变楼层的动作全绑上
+    for (const type of [
+        event_types.MESSAGE_SENT,
+        event_types.MESSAGE_RECEIVED,
+        event_types.MESSAGE_UPDATED,
+        event_types.MESSAGE_DELETED,
+        event_types.MESSAGE_SWIPED,
+        event_types.GENERATION_STOPPED,
+    ]) {
+        eventSource.on(type, () => forceCheck());
+    }
+
+    eventSource.on(
+        event_types.GENERATION_STARTED,
+        (_type, _options, dryRun) => {
+            if (!dryRun) forceCheck();
+        },
+    );
+
+    // 保留原有的预设变更和显隐监听
+    eventSource.on(
+        event_types.OAI_PRESET_CHANGED_AFTER,
+        handleOpenAiPresetChanged,
+    );
+    for (const type of [
+        event_types.MAIN_API_CHANGED,
+        event_types.CHATCOMPLETION_MODEL_CHANGED,
+        event_types.PRESET_CHANGED,
+        event_types.SETTINGS_UPDATED,
+    ]) {
         if (type) eventSource.on(type, () => scheduleReminderCheck());
     }
+
     registerHiddenMessageObserver();
     registerChatVisibilityMonitor();
-}
-
+} // 👈 结束
 function registerHiddenMessageObserver() {
     if (!globalThis.MutationObserver) {
         return;
@@ -109,8 +219,10 @@ function registerHiddenMessageObserver() {
         hiddenMessageObserver?.disconnect();
         observedChatRoot = chatRoot;
         hiddenMessageObserver = new globalThis.MutationObserver((records) => {
-            const hiddenStateChanged = records.some((record) =>
-                record.oldValue === "true" || record.target.getAttribute("is_system") === "true",
+            const hiddenStateChanged = records.some(
+                (record) =>
+                    record.oldValue === "true" ||
+                    record.target.getAttribute("is_system") === "true",
             );
             if (hiddenStateChanged) {
                 scheduleHiddenStateRefresh();
@@ -142,7 +254,7 @@ function scheduleHiddenStateRefresh() {
 
 function getChatVisibilitySignature() {
     return getChatMessages()
-        .map((message) => message?.is_system === true ? "1" : "0")
+        .map((message) => (message?.is_system === true ? "1" : "0"))
         .join("");
 }
 
@@ -167,12 +279,18 @@ async function handleOpenAiPresetChanged() {
 
 async function handleChatChanged() {
     lastChatVisibilitySignature = getChatVisibilitySignature();
-    try { await syncSegmentStaleState(); } catch (_) {}
-    try { await syncInjectionPrompt(); } catch (_) {}
+    try {
+        await syncSegmentStaleState();
+    } catch (_) {}
+    try {
+        await syncInjectionPrompt();
+    } catch (_) {}
     refreshInjectionDepthControl();
     refreshStatusPanel();
     refreshSegmentsPanel();
     fillSuggestedDraftRange();
     refreshAutomationUi();
     scheduleReminderCheck();
+    // 🚨 小熊猫确保任何变动都能触发检查
+    automation.schedule();
 }

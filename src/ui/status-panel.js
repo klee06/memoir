@@ -55,7 +55,7 @@ export function refreshStatusPanel() {
     const ready = isIndependentApiConfigured(settings);
 
     const chatId = getCurrentChatId() || t("status.chatIdNone");
-    const msgCount = getChatMessages().length;
+    const msgCount = getChatMessages().length - 1; // 37条消息显示为 36楼
 
     const summarized = formatRangesForDisplay(getSummarizedRanges());
     const hidden = formatRangesForDisplay(getHiddenRanges());

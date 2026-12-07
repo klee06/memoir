@@ -11,6 +11,7 @@ import {
     clearAllApprovedSummaries,
     getApprovedBaselineSummary,
     getCumulativeSummary,
+    listApprovedRanges,
     saveCumulativeSummary,
 } from "../state/chat-segment-store.js";
 import { debounce, notify } from "../utils.js";
@@ -108,6 +109,7 @@ export function refreshSegmentsPanel() {
         <textarea id="cc-cumulative-summary" class="cc-textarea" style="min-height:320px;border:none;border-radius:14px;width:100%;box-sizing:border-box;">${esc(summary || "")}</textarea>
       </div>
       <div class="cc-actions">
+      <button class="cc-btn" id="cc-sync-floors">📐 修正楼层偏差</button>
         <button class="cc-btn" id="cc-cumulative-save">${esc(t("segments.save"))}</button>
         <button class="cc-btn" id="cc-cumulative-reset">${esc(t("segments.reset"))}</button>
         <button class="cc-btn cc-btn-accent" id="cc-cumulative-fuse" ${isFusing ? "disabled" : ""}>${esc(isFusing ? t("segments.fusing") : t("segments.fuse"))}</button>
@@ -205,21 +207,49 @@ function bindActions(root) {
     const ta = root.querySelector("#cc-cumulative-summary");
     bindTokenStats(root, ta);
 
-    root.querySelector("#cc-cumulative-save")?.addEventListener(
+    // 🚨 小熊猫：真正的一键修正楼层！
+    root.querySelector("#cc-sync-floors")?.addEventListener(
         "click",
         async () => {
-            if (!(ta instanceof HTMLTextAreaElement)) return;
             try {
                 await withManualOperation(
                     async () => {
-                        saveCumulativeSummary(ta.value);
+                        if (!(ta instanceof HTMLTextAreaElement)) return;
+                        const text = ta.value;
+
+                        // 1. 拿到底层真正的 approvedRanges
+                        const ranges = listApprovedRanges();
+                        if (!ranges || ranges.length === 0) {
+                            return notify(
+                                "warning",
+                                "当前没有已总结的底层数据，无法修正。",
+                            );
+                        }
+
+                        // 2. 用正则暴力替换所有的标题
+                        // 匹配所有的【第X次总结】(楼 Y-Z) 或 【融合总结】...
+                        const headerRegex =
+                            /【(?:第[-\d]+次总结|融合总结)】\(楼\s*[-\d]+-[-\d]+(?:[^)]+)\)/g;
+
+                        let index = 0;
+                        const newText = text.replace(headerRegex, () => {
+                            if (index >= ranges.length) return ""; // 如果文本里的块比底层多，直接清空
+                            const r = ranges[index];
+                            index++;
+                            // 强行按底层的真实索引（0 索引）生成标题
+                            return `【第${index}次总结】(楼 ${r.startMes}-${r.endMes})`;
+                        });
+
+                        // 3. 存入本地，强行覆盖
+                        ta.value = newText;
+                        ta.dataset.savedValue = newText;
+                        saveCumulativeSummary(newText);
                         await syncInjectionPrompt();
                         refreshInjectionDepthControl();
                         refreshStatusPanel();
-                        ta.dataset.savedValue = ta.value;
-                        unsavedEditors.delete(getCurrentChatKey());
-                        void renderTokenStats(root, ta.value);
-                        notify("success", t("toast.cumulativeSaved"));
+                        refreshSegmentsPanel();
+
+                        notify("success", "楼层映射已强制同步！");
                     },
                     { invalidate: true },
                 );
@@ -228,7 +258,6 @@ function bindActions(root) {
             }
         },
     );
-
     root.querySelector("#cc-cumulative-reset")?.addEventListener(
         "click",
         async () => {

@@ -126,7 +126,11 @@ export function refreshAutomationUi(force = false) {
     if (!runtime || !byId("mode")) return;
     const config = runtime.state();
     const target = runtime.host.identity();
-    if (renderedKey !== target?.key) { formDirty = false; renderedKey = target?.key; force = true; }
+    if (renderedKey !== target?.key) {
+        formDirty = false;
+        renderedKey = target?.key;
+        force = true;
+    }
     if (force || !formDirty) {
         byId("mode").value = config.mode;
         byId("batch").value = config.batchSize;
@@ -134,25 +138,67 @@ export function refreshAutomationUi(force = false) {
         byId("hide").checked = config.hideAfterApprove;
     }
     updateOptions();
-    const state = config.mode === "manual" ? "manual" : runtime.busy ? (config.status === "generating" ? "generating" : "committing") : config.pending ? "awaiting-review" :
-        config.paused ? "paused" : runtime.busy ? config.status : config.status || "waiting";
+    // 🚨 小熊猫：如果是因为分支切换导致的假死，只要没点过暂停，就强行显示为等待
+    if (config.reason === "manual-operation" || config.reason === "stale-tab") {
+        if (config.mode !== "manual") {
+            config.paused = false;
+            config.reason = "";
+            config.status = "idle";
+        }
+    }
+    const state =
+        config.mode === "manual"
+            ? "manual"
+            : runtime.busy
+              ? config.status === "generating"
+                  ? "generating"
+                  : "committing"
+              : config.pending
+                ? "awaiting-review"
+                : config.paused
+                  ? "paused"
+                  : runtime.busy
+                    ? config.status
+                    : config.status || "waiting";
     byId("state").textContent = t(`automation.state.${state}`);
-    const store = runtime.host.context().chatMetadata?.extensions?.chat_compactor || {};
-    const selected = selectAutomaticRange(runtime.host.context().chat || [], store.approvedRanges || [], config, Symbol.for("ignore"));
+    const store =
+        runtime.host.context().chatMetadata?.extensions?.chat_compactor || {};
+    const selected = selectAutomaticRange(
+        runtime.host.context().chat || [],
+        store.approvedRanges || [],
+        config,
+        Symbol.for("ignore"),
+    );
     byId("next").textContent = selected.range
         ? `${t("automation.next")}: ${selected.range.startFloor}–${selected.range.endFloor} · ${t("automation.keepRecent")}: ${config.keepRecent}`
         : reasonText(selected.reason || "waiting");
     byId("reason").textContent = config.reason ? reasonText(config.reason) : "";
     const settings = getSettings();
-    byId("profile").textContent = `${t("automation.profile")}: ${settings.promptProfileId} / ${settings.stylePatchId} / ${settings.summaryGenerationMode}${settings.summaryGenerationMode === "independent-api" ? ` / ${settings.independentApiConfig.model}` : ""}`;
-    const unresolved = config.journal && !["completed", "undone", "invalidated"].includes(config.journal.phase);
-    byId("pause").disabled = !target || config.mode === "manual" || config.paused;
-    byId("resume").disabled = !target || runtime.busy || config.mode === "manual" || !config.paused || !!config.pending || !!unresolved;
+    byId("profile").textContent =
+        `${t("automation.profile")}: ${settings.promptProfileId} / ${settings.stylePatchId} / ${settings.summaryGenerationMode}${settings.summaryGenerationMode === "independent-api" ? ` / ${settings.independentApiConfig.model}` : ""}`;
+    const unresolved =
+        config.journal &&
+        !["completed", "undone", "invalidated"].includes(config.journal.phase);
+    byId("pause").disabled =
+        !target || config.mode === "manual" || config.paused;
+    byId("resume").disabled =
+        !target ||
+        runtime.busy ||
+        config.mode === "manual" ||
+        !config.paused ||
+        !!config.pending ||
+        !!unresolved;
     byId("recover").hidden = !unresolved;
     byId("recover").disabled = runtime.busy;
-    byId("undo").disabled = !target || runtime.busy || config.journal?.phase !== "completed";
-    byId("save").disabled = !target || runtime.busy || !!unresolved || config.schemaVersion !== 1;
-    for (const id of ["cc-generate-draft", "cc-approve-draft", "cc-reject-draft"]) {
+    byId("undo").disabled =
+        !target || runtime.busy || config.journal?.phase !== "completed";
+    byId("save").disabled =
+        !target || runtime.busy || !!unresolved || config.schemaVersion !== 1;
+    for (const id of [
+        "cc-generate-draft",
+        "cc-approve-draft",
+        "cc-reject-draft",
+    ]) {
         const button = document.getElementById(id);
         if (button) button.disabled = runtime.busy || !!unresolved;
     }

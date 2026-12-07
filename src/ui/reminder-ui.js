@@ -294,9 +294,20 @@ export function mountReminders(runtime) {
 }
 // 👈总结提示通知小熊猫改（最终完美版，关面板绝不消失）
 export function notifySummaryStatus(status, payload = {}) {
+    // 🚨 小熊猫：只要是 stale-tab，管它是啥，直接静音！
+    if (payload.code === "stale-tab" || payload.reason?.includes("stale-tab")) {
+        console.warn("【Memoir】拦截了烦人的 stale-tab 黄框");
+        return;
+    }
+    // 如果有总结（说明真的是分支），就不 return，让代码继续往下弹黄框！
+
     // 🚨 1. 杀光所有的原生弹窗和旧弹窗
-    document.querySelectorAll("#toast-container .toast").forEach(el => el.remove());
-    document.querySelectorAll(".memoir-custom-toast").forEach(el => el.remove());
+    document
+        .querySelectorAll("#toast-container .toast")
+        .forEach((el) => el.remove());
+    document
+        .querySelectorAll(".memoir-custom-toast")
+        .forEach((el) => el.remove());
 
     const start = payload.range
         ? (payload.range.startMes ?? payload.range.startFloor)
@@ -381,7 +392,9 @@ export function notifySummaryStatus(status, payload = {}) {
 
     const closeToast = () => {
         toast.style.opacity = "0";
-        setTimeout(() => { toast.remove(); }, 500);
+        setTimeout(() => {
+            toast.remove();
+        }, 500);
     };
 
     const startTimer = () => {

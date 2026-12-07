@@ -1,3 +1,4 @@
+import { getSettings } from "../state/settings-store.js";
 import { getChatRange } from "../core/context.js";
 import { getCurrentChatKey } from "../core/context.js";
 import {
@@ -33,10 +34,8 @@ export async function runFusionCompression({
         throw new Error("当前累计总结正文里没有可识别的总结块。");
     }
 
-    // 🚨 提取出所有的有效总结块（过滤掉第0次总结）
-    const validBlocks = blocks.filter(
-        (b) => !b.title.includes("【第0次总结】"),
-    );
+    // 🚨 小熊猫：所有块一律平等，直接作为有效块
+    const validBlocks = blocks;
     const validRanges = ranges;
 
     const start = normalizeIndex(startIndex, 1);
@@ -209,10 +208,8 @@ export async function runFusionCompression({
 
     let count = 0;
     const renumbered = rebuilt.map((block) => {
-        if (block.title && block.title.includes("【第0次总结】")) {
-            return block.fullText;
-        }
         count++;
+        // 🚨 小熊猫：直接把它当成全新生成的，绝对不吐出累计总结！
         return buildNumberedBlock(
             count,
             block.startFloor,
@@ -232,8 +229,8 @@ export async function runFusionCompression({
     ];
     const mergedMeta = {
         id: `range_fused_${Date.now()}`,
-        startMes: mergedRange.startFloor - 1,
-        endMes: mergedRange.endFloor - 1,
+        startMes: mergedRange.startFloor ,
+        endMes: mergedRange.endFloor ,
         sourceHash: await hashMessageRange(
             sourceSnapshots.slice(start - 1, end).flat(),
         ),
@@ -249,7 +246,7 @@ export async function runFusionCompression({
     ].map((range, index) => ({
         ...range,
         index: index + 1,
-        title: `【第${index + 1}次总结】(楼 ${range.startMes + 1}-${range.endMes + 1})`,
+        title: `【第${index + 1}次总结】(楼 ${range.startMes}-${range.endMes})`,
     }));
     assertUnchanged();
     saveCumulativeSummary(finalText);
