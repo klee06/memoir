@@ -284,9 +284,15 @@ function settingsPage() {
             <label class="cc-field-row" id="cc-automation-hide-row"><input id="cc-automation-hide" type="checkbox"><span>${t("automation.hide")}</span></label>
             <div id="cc-automation-profile" class="cc-hint"></div>
             <div class="cc-hint">${t("automation.hint")}</div>
-            <div class="cc-actions"><button id="cc-automation-save" class="cc-btn cc-btn-accent">${t("automation.save")}</button></div>
-        </div>
-    </div>
+                                <div class="cc-actions" style="display: flex; flex-direction: column; gap: 8px; margin-top: 10px;">
+                    <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; padding: 4px 0;">
+                        <input type="checkbox" id="cc-skip-zero-floor">
+                        <span style="font-weight: 500;">跳过第 0 楼 (忽略开场白)</span>
+                    </label>
+                    <button id="cc-automation-save" class="cc-btn cc-btn-accent" style="width: 100%;">${t("automation.save")}</button>
+                </div>
+            </div>
+        </div> <!-- 👈 这个 </div> 极其关键！它必须关掉外层自动化卡片！ -->
     <div class="cc-card"><div class="cc-card-head"><strong>主题</strong></div><div class="cc-theme-grid">${tb}</div></div>
     <div class="cc-card">
         <div class="cc-card-head"><strong>${t("reminder.settings.title")}</strong></div>

@@ -11,7 +11,6 @@ import {
     clearAllApprovedSummaries,
     getApprovedBaselineSummary,
     getCumulativeSummary,
-    listApprovedRanges,
     saveCumulativeSummary,
 } from "../state/chat-segment-store.js";
 import { debounce, notify } from "../utils.js";
@@ -78,11 +77,26 @@ export function refreshSegmentsPanel() {
     renderedChatKey = chatKey;
 
     root.innerHTML = `
+      <style>
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            25% { transform: translateX(-3px) rotate(-5deg); }
+            75% { transform: translateX(3px) rotate(5deg); }
+        }
+        @keyframes unlock {
+            0% { transform: scale(1); }
+            50% { transform: scale(1.2); }
+            100% { transform: scale(1); }
+        }
+        .cc-lock-active { color: #e74c3c !important; animation: shake 0.3s ease-in-out; }
+        .cc-unlock-anim { animation: unlock 0.3s ease-in-out; color: #2ecc71 !important; }
+      </style>
+
       <div class="cc-hint" style="margin-bottom:12px">${esc(t("segments.desc"))}</div>
-      <!-- 👇 小熊猫：一键继承按钮 -->
       <div class="cc-card" style="margin-bottom: 12px; padding: 12px;">
         <button id="cc-auto-migrate-btn" class="cc-btn cc-btn-accent" style="width: 100%;">✨ 一键拉取原聊天记忆</button>
       </div>
+
       <div class="cc-card">
         <div class="cc-card-head"><strong>${esc(t("segments.tokenStats"))}</strong></div>
         <div class="cc-token-grid">
@@ -90,30 +104,38 @@ export function refreshSegmentsPanel() {
         </div>
         <div id="cc-summary-token-note" class="cc-token-note">${esc(t("segments.tokenLoading"))}</div>
       </div>
-      <div class="cc-card">
-        <div class="cc-g2">
-          <label class="cc-field"><span>${esc(t("segments.fuseStart"))}</span>
-            <input id="cc-fuse-start" class="cc-input" type="number" min="1" step="1" placeholder="1" value="${escA(fuseSelection.start)}"></label>
-          <label class="cc-field"><span>${esc(t("segments.fuseEnd"))}</span>
-            <input id="cc-fuse-end" class="cc-input" type="number" min="1" step="1" placeholder="5" value="${escA(fuseSelection.end)}"></label>
+
+      <!-- 🚨 顶栏：搜索框 + 图标组 -->
+      <div class="cc-search-bar" style="display: flex; align-items: center; gap: 8px; margin-bottom: 8px;">
+        <div style="position: relative; flex: 1;">
+            <input id="cc-summary-search" class="cc-input" type="text" placeholder="搜索..." style="width: 100%; padding-right: 24px;">
+            <i id="cc-clear-search" class="fa-solid fa-circle-xmark" style="position: absolute; right: 8px; top: 50%; transform: translateY(-50%); cursor: pointer; opacity: 0; transition: opacity 0.2s; font-size: 14px;"></i>
         </div>
-        <div class="cc-hint">${esc(t("segments.fusionRecoveryHint"))}</div>
-      </div>
-      <div class="cc-search-bar">
-        <input id="cc-summary-search" class="cc-input" type="text" placeholder="搜索总结内容…">
         <button id="cc-summary-search-prev" class="cc-btn cc-btn-sm" title="上一个"><i class="fa-solid fa-chevron-up"></i></button>
         <button id="cc-summary-search-next" class="cc-btn cc-btn-sm" title="下一个"><i class="fa-solid fa-chevron-down"></i></button>
-        <span id="cc-summary-search-count" class="cc-search-count"></span>
+        <span id="cc-summary-search-count" class="cc-search-count" style="font-size: 12px; opacity: 0.6;"></span>
+
+        <!-- 🚨 撤销、重做、保存 -->
+        <button class="cc-btn cc-btn-sm" id="cc-undo-btn" title="撤销"><i class="fa-solid fa-rotate-left"></i></button>
+        <button class="cc-btn cc-btn-sm" id="cc-redo-btn" title="重做"><i class="fa-solid fa-rotate-right"></i></button>
+        <button class="cc-btn cc-btn-sm" id="cc-save-icon-btn" title="保存修改"><i class="fa-regular fa-floppy-disk"></i></button>
       </div>
-      <div class="cc-card cc-ta-wrap">
-        <textarea id="cc-cumulative-summary" class="cc-textarea" style="min-height:320px;border:none;border-radius:14px;width:100%;box-sizing:border-box;">${esc(summary || "")}</textarea>
+
+      <!-- 🚨 输入框 + 右上角锁头 -->
+      <div class="cc-card cc-ta-wrap" style="position: relative;">
+        <textarea id="cc-cumulative-summary" class="cc-textarea" style="min-height:320px; border:none; border-radius:14px; width:100%; box-sizing:border-box; padding-top: 30px;" readonly>${esc(summary || "")}</textarea>
+
+        <!-- 锁头按钮 -->
+        <div id="cc-lock-btn" style="position: absolute; top: 10px; right: 45px; cursor: pointer; z-index: 10; color: #888; font-size: 16px; transition: color 0.3s;">
+            <i id="cc-lock-icon" class="fa-solid fa-lock"></i>
+        </div>
       </div>
-      <div class="cc-actions">
-      <button class="cc-btn" id="cc-sync-floors">📐 修正楼层偏差</button>
-        <button class="cc-btn" id="cc-cumulative-save">${esc(t("segments.save"))}</button>
-        <button class="cc-btn" id="cc-cumulative-reset">${esc(t("segments.reset"))}</button>
-        <button class="cc-btn cc-btn-accent" id="cc-cumulative-fuse" ${isFusing ? "disabled" : ""}>${esc(isFusing ? t("segments.fusing") : t("segments.fuse"))}</button>
-        <button class="cc-btn" id="cc-cumulative-clear">${esc(t("segments.clear"))}</button>
+
+      <!-- 🚨 底部功能按钮（删掉了没用的修正楼层） -->
+      <div class="cc-actions" style="display: flex; gap: 8px; margin-top: 8px;">
+        <button class="cc-btn" id="cc-cumulative-reset" title="恢复默认"><i class="fa-solid fa-clock-rotate-left"></i></button>
+        <button class="cc-btn cc-btn-accent" id="cc-cumulative-fuse" ${isFusing ? "disabled" : ""} style="flex: 1;">${esc(isFusing ? t("segments.fusing") : t("segments.fuse"))}</button>
+        <button class="cc-btn" id="cc-cumulative-clear" title="清空全部"><i class="fa-regular fa-trash-can"></i></button>
       </div>`;
 
     const textarea = root.querySelector("#cc-cumulative-summary");
@@ -125,7 +147,7 @@ export function refreshSegmentsPanel() {
     bindSearch(root);
     enhanceAllTextareas();
 
-    // 🚨 终极一键继承：双重施法，无视第一次的底层陈旧拦截
+    // 🚨 终极一键继承
     document
         .getElementById("cc-auto-migrate-btn")
         ?.addEventListener("click", async () => {
@@ -144,14 +166,12 @@ export function refreshSegmentsPanel() {
                     const text = oldData.cumulativeSummary;
                     const newTarget = runtime.host.identity();
 
-                    // 强行修改底层 ID
                     if (oldData.approvedRanges) {
                         oldData.approvedRanges.forEach(
                             (r) => (r.chatKey = newTarget.key),
                         );
                     }
 
-                    // 强行塞入存储
                     saveCumulativeSummary(text);
                     if (typeof runtime.getStore === "function") {
                         const store = runtime.getStore();
@@ -161,7 +181,6 @@ export function refreshSegmentsPanel() {
                         }
                     }
 
-                    // 解除死锁状态
                     const state = runtime.state();
                     if (state) {
                         state.paused = false;
@@ -187,9 +206,7 @@ export function refreshSegmentsPanel() {
                 }
             };
 
-            // 🚨 双重施法
             const firstPassSuccess = doMigrate(true);
-
             if (firstPassSuccess) {
                 setTimeout(() => {
                     doMigrate(false);
@@ -207,49 +224,111 @@ function bindActions(root) {
     const ta = root.querySelector("#cc-cumulative-summary");
     bindTokenStats(root, ta);
 
-    // 🚨 小熊猫：真正的一键修正楼层！
-    root.querySelector("#cc-sync-floors")?.addEventListener(
+    // 🚨 锁头交互逻辑
+    const lockBtn = root.querySelector("#cc-lock-btn");
+    const lockIcon = root.querySelector("#cc-lock-icon");
+    let isLocked = true;
+
+    lockBtn?.addEventListener("click", () => {
+        if (isLocked) {
+            isLocked = false;
+            ta.removeAttribute("readonly");
+            lockIcon.className = "fa-solid fa-lock-open cc-unlock-anim";
+            setTimeout(() => {
+                lockIcon.classList.remove("cc-unlock-anim");
+                lockIcon.style.color = "";
+            }, 300);
+            ta.focus();
+        } else {
+            isLocked = true;
+            ta.setAttribute("readonly", "readonly");
+            lockIcon.className = "fa-solid fa-lock";
+            lockIcon.style.color = "";
+        }
+    });
+
+    ta.addEventListener("click", (e) => {
+        if (isLocked) {
+            e.preventDefault();
+            lockIcon.classList.add("cc-lock-active");
+            setTimeout(() => lockIcon.classList.remove("cc-lock-active"), 300);
+        }
+    });
+
+    // 🚨 搜索框清空图标逻辑
+    const searchInput = root.querySelector("#cc-summary-search");
+    const clearSearch = root.querySelector("#cc-clear-search");
+    searchInput?.addEventListener("input", () => {
+        clearSearch.style.opacity = searchInput.value.length > 0 ? "1" : "0";
+    });
+    clearSearch?.addEventListener("click", () => {
+        searchInput.value = "";
+        clearSearch.style.opacity = "0";
+        searchInput.focus();
+        root.querySelector("#cc-summary-search-next")?.click();
+    });
+
+    // 🚨 历史栈（限制 3 步）
+    let historyStack = [ta.value];
+    let historyIndex = 0;
+    const pushHistory = (val) => {
+        if (val === historyStack[historyIndex]) return;
+        historyStack = historyStack.slice(0, historyIndex + 1);
+        historyStack.push(val);
+        if (historyStack.length > 4) {
+            historyStack.shift();
+        } else {
+            historyIndex++;
+        }
+    };
+
+    root.querySelector("#cc-undo-btn")?.addEventListener("click", () => {
+        if (historyIndex > 0) {
+            historyIndex--;
+            ta.value = historyStack[historyIndex];
+            isLocked = false;
+            ta.removeAttribute("readonly");
+            lockIcon.className = "fa-solid fa-lock-open";
+        }
+    });
+
+    root.querySelector("#cc-redo-btn")?.addEventListener("click", () => {
+        if (historyIndex < historyStack.length - 1) {
+            historyIndex++;
+            ta.value = historyStack[historyIndex];
+            isLocked = false;
+            ta.removeAttribute("readonly");
+            lockIcon.className = "fa-solid fa-lock-open";
+        }
+    });
+
+    ta.addEventListener("input", () => {
+        pushHistory(ta.value);
+    });
+
+    // 🚨 3. 真正的保存按钮（只保留这一个！）
+    root.querySelector("#cc-save-icon-btn")?.addEventListener(
         "click",
         async () => {
+            if (!(ta instanceof HTMLTextAreaElement)) return;
             try {
                 await withManualOperation(
                     async () => {
-                        if (!(ta instanceof HTMLTextAreaElement)) return;
-                        const text = ta.value;
-
-                        // 1. 拿到底层真正的 approvedRanges
-                        const ranges = listApprovedRanges();
-                        if (!ranges || ranges.length === 0) {
-                            return notify(
-                                "warning",
-                                "当前没有已总结的底层数据，无法修正。",
-                            );
-                        }
-
-                        // 2. 用正则暴力替换所有的标题
-                        // 匹配所有的【第X次总结】(楼 Y-Z) 或 【融合总结】...
-                        const headerRegex =
-                            /【(?:第[-\d]+次总结|融合总结)】\(楼\s*[-\d]+-[-\d]+(?:[^)]+)\)/g;
-
-                        let index = 0;
-                        const newText = text.replace(headerRegex, () => {
-                            if (index >= ranges.length) return ""; // 如果文本里的块比底层多，直接清空
-                            const r = ranges[index];
-                            index++;
-                            // 强行按底层的真实索引（0 索引）生成标题
-                            return `【第${index}次总结】(楼 ${r.startMes}-${r.endMes})`;
-                        });
-
-                        // 3. 存入本地，强行覆盖
-                        ta.value = newText;
-                        ta.dataset.savedValue = newText;
-                        saveCumulativeSummary(newText);
+                        saveCumulativeSummary(ta.value);
                         await syncInjectionPrompt();
                         refreshInjectionDepthControl();
                         refreshStatusPanel();
-                        refreshSegmentsPanel();
+                        ta.dataset.savedValue = ta.value;
+                        unsavedEditors.delete(getCurrentChatKey());
+                        void renderTokenStats(root, ta.value);
 
-                        notify("success", "楼层映射已强制同步！");
+                        // 🚨 保存后自动上锁
+                        isLocked = true;
+                        ta.setAttribute("readonly", "readonly");
+                        lockIcon.className = "fa-solid fa-lock";
+                        lockIcon.style.color = "";
+
+                        notify("success", t("toast.cumulativeSaved"));
                     },
                     { invalidate: true },
                 );
@@ -258,6 +337,10 @@ function bindActions(root) {
             }
         },
     );
+
+    // 下面保留原版的恢复默认、清空、融合按钮
+
+    // 下面保留原版的恢复默认、清空、融合按钮
     root.querySelector("#cc-cumulative-reset")?.addEventListener(
         "click",
         async () => {
@@ -348,13 +431,11 @@ function bindActions(root) {
                         await syncInjectionPrompt();
                         refreshInjectionDepthControl();
                         refreshStatusPanel();
-                        if (result.localFallbackUsed) {
+                        if (result.localFallbackUsed)
                             notify("warning", t("toast.fusionFallbackUsed"));
-                        } else if (result.emptyRetryUsed) {
+                        else if (result.emptyRetryUsed)
                             notify("success", t("toast.fusionDoneAfterRetry"));
-                        } else {
-                            notify("success", t("toast.fusionDone"));
-                        }
+                        else notify("success", t("toast.fusionDone"));
                     },
                     { invalidate: true },
                 );
@@ -368,6 +449,7 @@ function bindActions(root) {
     );
 }
 
+// 下面保留原有的 bindTokenStats、bindSearch 等函数不变
 function bindTokenStats(root, textarea) {
     if (!(textarea instanceof HTMLTextAreaElement)) return;
     const debouncedRender = debounce((value) => {

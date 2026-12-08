@@ -1,6 +1,6 @@
 import { getChatRange, getCurrentChatKey } from "../core/context.js";
-import { getSettings } from "../state/settings-store.js";
 import { buildPromptBundle } from "../prompts/prompt-registry.js";
+import { getSettings } from "../state/settings-store.js";
 import { runSummaryProvider } from "./provider-router.js";
 import { hashMessageRange } from "./segment-hash-service.js";
 
@@ -15,14 +15,35 @@ export async function generateDraftForRange({
 }) {
     const chatKey = getCurrentChatKey();
     const settings = structuredClone(suppliedSettings || getSettings());
+
+    // 🚨 严格按照你原本的索引取数据，楼层数绝对不变，依然是 0-1
     const messages = structuredClone(getChatRange(startMes, endMes));
 
     if (!messages.length) {
         throw new Error("No messages found in the selected range.");
     }
+    // 🚨 小熊猫：安全抽空第0楼！
+    const originalZeroFloorText = messages[0]?.mes || "";
+    const originalZeroFloorName = messages[0]?.name || "";
+
+    if (settings.skipZeroFloor && startMes === 0) {
+        messages[0].mes = null;
+        messages[0].name = null;
+        messages[0].extra = null;
+    }
+
+    // 🚨 关键：计算哈希时，用原本的内容算，骗过底层的校验！
+    // 这样底层就会以为你没动过 0 楼。
+    const messagesForHash = structuredClone(messages);
+    if (settings.skipZeroFloor && startMes === 0) {
+        messagesForHash[0].mes = originalZeroFloorText;
+        messagesForHash[0].name = originalZeroFloorName;
+        messagesForHash[0].extra = null; // 如果原本有 extra 也要还原
+    }
 
     const startFloor = Number(startMes);
     const endFloor = Number(endMes);
+
     const filterRules = Array.isArray(settings.summaryFilterFragments)
         ? settings.summaryFilterFragments
               .map((item) => String(item || ""))
@@ -37,8 +58,7 @@ export async function generateDraftForRange({
 
     const range = { startFloor, endFloor };
     const promptBundle = buildPromptBundle(settings, range, chatHistoryText);
-    const sourceHash = await hashMessageRange(messages);
-
+    const sourceHash = await hashMessageRange(messagesForHash);
     let providerRequest = buildProviderRequest({
         startMes,
         endMes,

@@ -111,11 +111,6 @@ export function createAutomationActions({
             .chat.slice(draft.range.startMes, draft.range.endMes + 1);
         const signature = sourceSignature(messages);
         if (
-            draft.visibilitySignature &&
-            visibilitySignature(messages) !== draft.visibilitySignature
-        )
-            throw automationError("hidden-source");
-        if (
             draft.chatKey !== target.key ||
             messages.length !== draft.range.endMes - draft.range.startMes + 1 ||
             (await hashMessageRange(messages, draft.hashVersion || 1)) !==

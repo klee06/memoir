@@ -12,7 +12,11 @@ import {
 } from "../services/injection-service.js";
 import { syncSegmentStaleState } from "../services/stale-detection-service.js";
 import { generateDraftForRange } from "../services/summary-draft-service.js";
-import { getSettings, loadSettings } from "../state/settings-store.js";
+import {
+    getSettings,
+    loadSettings,
+    updateSettings,
+} from "../state/settings-store.js";
 import { mountAutomationUi, refreshAutomationUi } from "../ui/automation-ui.js";
 import { fillSuggestedDraftRange } from "../ui/draft-panel.js";
 import { refreshInjectionDepthControl } from "../ui/injection-depth-control.js";
@@ -121,6 +125,14 @@ function registerEventHandlers() {
     eventSource.on(event_types.CHAT_CHANGED, () => {
         automation.chatChanged();
         refreshAutomationUi(true);
+
+        // 🚨 小熊猫：每次切聊天，默认不勾选跳过0楼
+        // 这里直接在底层 UI 和设置里做一个假动作，覆盖掉上一次的勾选
+        const skipCheckbox = document.getElementById("cc-skip-zero-floor");
+        if (skipCheckbox) {
+            skipCheckbox.checked = false;
+        }
+        updateSettings({ skipZeroFloor: false });
     });
 
     // 🚨 终极唤醒：只要楼层有任何增删改，立刻强制检查！
