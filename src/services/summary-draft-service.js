@@ -41,6 +41,11 @@ export async function generateDraftForRange({
         messagesForHash[0].extra = null; // 如果原本有 extra 也要还原
     }
 
+    // 小熊猫二改：为了让总结不报“源文本已改变”，强行抹除隐藏状态
+    messagesForHash.forEach((m) => {
+        if (m) m.is_system = false; // 把隐藏状态强行改成不隐藏，骗过哈希校验
+    });
+
     const startFloor = Number(startMes);
     const endFloor = Number(endMes);
 

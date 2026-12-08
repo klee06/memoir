@@ -1,5 +1,3 @@
-import { isMessageExcludedFromContext } from "./chat-visibility.js";
-
 export function selectAutomaticRange(messages, ranges, config, ignoreSymbol) {
     if (ranges.some((r) => r.changed || !r.sourceHash))
         return { reason: "source-changed" };
@@ -66,16 +64,8 @@ export function selectAutomaticRange(messages, ranges, config, ignoreSymbol) {
         return { reason: "range-gap" };
     }
 
-    // 🚨 小熊猫：只要选了跳过 0 楼，就强行无视任何隐藏/排除消息的拦截！
-    if (!config.skipZeroFloor) {
-        if (
-            messages
-                .slice(startMes, endMes + 1)
-                .some((m) => isMessageExcludedFromContext(m, ignoreSymbol))
-        ) {
-            return { reason: "hidden-source" };
-        }
-    }
+    // 🐼 小熊猫最终二改：无条件允许总结包含隐藏/排除的楼层！
+    // （原来的拦截逻辑被彻底移除，不通过任何配置，直接放行）
 
     // 🚨 核心大招：只要你勾选了跳过0楼，并且起点真的是0，强行把起点的索引变成1！
     // 这样外面拿到的 range 里，startMes 和 startFloor 就都是 1 了，就不会去拿0楼了。
