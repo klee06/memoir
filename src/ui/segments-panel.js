@@ -1,4 +1,4 @@
-import { getCurrentChatKey } from "../core/context.js";
+import { ensureChatStore, getCurrentChatKey } from "../core/context.js";
 import { t, translateOperationError } from "../i18n.js";
 import {
     getAutomationRuntime,
@@ -228,7 +228,7 @@ export function refreshSegmentsPanel() {
                     },
                 );
 
-                const store = runtime.getStore();
+                const store = ensureChatStore();
                 if (store) {
                     store.cumulativeSummary = migratedText;
                     if (oldData.approvedRanges)
@@ -244,6 +244,14 @@ export function refreshSegmentsPanel() {
             try {
                 // 4. 存盘
                 saveCumulativeSummary(migratedText);
+                // 🐼 终极补丁：强行把当前洗白后的文本和区间设置为“基准快照”，这样撤销按钮才有东西可回退！
+                const store = ensureChatStore();
+                if (store) {
+                    store.approvedBaselineSummary = migratedText;
+                    store.approvedBaselineRanges = structuredClone(
+                        store.approvedRanges || [],
+                    );
+                }
 
                 const mainTextarea = document.getElementById(
                     "cc-cumulative-summary",
