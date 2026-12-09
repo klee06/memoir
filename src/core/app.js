@@ -103,22 +103,36 @@ export async function initializeApp() {
     fillSuggestedDraftRange();
 
     // 🚨 进窗口强行解封（延迟 1 秒，等底层数据全部加载稳定后执行）
-    setTimeout(() => {
-        const config = automation.state();
-        if (config.mode !== "manual") {
-            config.paused = false;
-            config.reason = "";
-            config.status = "idle";
-
-            // 🚨 强行把底层的脏数据洗掉
-            if (config.pending) config.pending = null;
-
-            // 触发 UI 更新
-            refreshAutomationUi();
-            automation.schedule("init-force-" + Date.now());
-        }
-    }, 1000);
-
+            setTimeout(() => {
+                const config = automation.state();
+                if (config.mode !== "manual") {
+                    // 🐼 核心大招：检查是否有记忆
+                    const store = ensureChatStore();
+                    // 如果当前有记忆，或者它是刚刚迁移过来的，直接开跑！
+                    if (store && store.cumulativeSummary) {
+                        config.paused = false;
+                        config.reason = "";
+                        config.status = "idle";
+                        if (config.pending) config.pending = null;
+                        // 强行抹掉未完成的脏事务，解决 500
+                        if (
+                            config.journal &&
+                            !["completed", "undone", "invalidated"].includes(
+                                config.journal.phase,
+                            )
+                        ) {
+                            config.journal = null;
+                        }
+                        refreshAutomationUi();
+                        automation.schedule("init-force-" + Date.now());
+                    } else {
+                        // 如果没记忆，也不弹黄条，静默等待
+                        config.status = "waiting";
+                        config.reason = "awaiting-migration";
+                        refreshAutomationUi();
+                    }
+                }
+            }, 1000);
     initialized = true;
 }
 function registerEventHandlers() {

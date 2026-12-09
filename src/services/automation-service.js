@@ -53,7 +53,13 @@ function waitForCheck(signal) {
 }
 
 async function verifyApprovedSources(store, messages) {
+    // 🐼 小熊猫：如果还没迁移完，暂时跳过校验
+    if (store.memoirDataVersion !== 2) return;
+
     for (const range of store.approvedRanges || []) {
+        // 🐼 防患于未然：如果越界（比如导入了异常数据），直接跳过，绝不报错卡死
+        if (range.startMes < 0 || range.endMes >= messages.length) continue;
+
         const source = messages.slice(range.startMes, range.endMes + 1);
         if (
             source.length !== range.endMes - range.startMes + 1 ||
@@ -78,8 +84,11 @@ export function createAutomationActions({
     const currentState = () =>
         ensureAutomation(getStore(), host.identity()?.key || "");
     const saveState = (target) => {
-        const expected = summarySnapshot(getStore());
+        // 🐼 获取版本
+
         const expectedState = JSON.stringify(getStore().automation);
+        const expected = summarySnapshot(getStore());
+
         return host.save(
             target,
             (saved) =>

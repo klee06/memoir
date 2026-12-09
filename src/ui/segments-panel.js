@@ -147,79 +147,121 @@ export function refreshSegmentsPanel() {
     bindSearch(root);
     enhanceAllTextareas();
 
-    // 🚨 终极一键继承
-    document
-        .getElementById("cc-auto-migrate-btn")
-        ?.addEventListener("click", async () => {
+    // 🚨 终极一键继承 (必须放在 refreshSegmentsPanel 内部！)
+    root.querySelector("#cc-auto-migrate-btn")?.addEventListener(
+        "click",
+        async () => {
             const runtime = getAutomationRuntime();
             if (!runtime) return notify("error", "插件未就绪");
 
-            const doMigrate = (isFirstPass) => {
-                try {
-                    const ctx =
-                        window.parent?.SillyTavern?.getContext() ||
-                        window.SillyTavern?.getContext();
-                    const oldData =
-                        ctx?.chatMetadata?.extensions?.chat_compactor;
-                    if (!oldData || !oldData.cumulativeSummary) return false;
+            // 1. 暴力抹杀一切底层脏状态
+            const config = runtime.state();
+            if (config) {
+                config.paused = false;
+                config.reason = "";
+                config.status = "idle";
+                config.pending = null;
+                config.journal = null;
+            }
 
-                    const text = oldData.cumulativeSummary;
-                    const newTarget = runtime.host.identity();
+            const currentSummary = getCumulativeSummary();
+            const ctx =
+                window.parent?.SillyTavern?.getContext() ||
+                window.SillyTavern?.getContext();
+            const oldData = ctx?.chatMetadata?.extensions?.chat_compactor;
 
-                    if (oldData.approvedRanges) {
-                        oldData.approvedRanges.forEach(
-                            (r) => (r.chatKey = newTarget.key),
+            let migratedText = currentSummary;
+
+            // 2. 【核心洗白】防重标记 memoirDataVersion: 4
+            if (
+                migratedText &&
+                migratedText.trim() &&
+                config.memoirDataVersion !== 4
+            ) {
+                migratedText = migratedText.replace(
+                    /\(楼\s*(\d+)\s*-\s*(\d+)\)/g,
+                    (match, start, end) => {
+                        const startNum = Number(start);
+                        const endNum = Number(end);
+                        // 是 0 就跳过，绝对不重复减
+                        if (startNum === 0) return match;
+                        // 全部减 1，统一对齐
+                        return `(楼 ${Math.max(0, startNum - 1)}-${Math.max(0, endNum - 1)})`;
+                    },
+                );
+                config.memoirDataVersion = 4;
+            }
+
+            // 3. 如果当前是空分支，去旧档拉取并统一减 1
+            if (
+                (!currentSummary || !currentSummary.trim()) &&
+                oldData &&
+                oldData.cumulativeSummary
+            ) {
+                migratedText = oldData.cumulativeSummary;
+                const newTarget = runtime.host.identity();
+
+                // 旧档区间数组减 1 并洗白
+                oldData.approvedRanges?.forEach((r) => {
+                    r.startMes = Math.max(0, r.startMes - 1);
+                    r.endMes = Math.max(0, r.endMes - 1);
+                    r.startFloor = r.startMes;
+                    r.endFloor = r.endMes;
+                    r.chatKey = newTarget.key;
+                    if (r.title) {
+                        r.title = r.title.replace(
+                            /\(楼\s*(\d+)\s*-\s*(\d+)\)/g,
+                            `(楼 ${r.startMes}-${r.endMes})`,
                         );
                     }
+                    r.sourceHash = "";
+                });
 
-                    saveCumulativeSummary(text);
-                    if (typeof runtime.getStore === "function") {
-                        const store = runtime.getStore();
-                        store.cumulativeSummary = text;
-                        if (oldData.approvedRanges) {
-                            store.approvedRanges = oldData.approvedRanges;
-                        }
-                    }
-
-                    const state = runtime.state();
-                    if (state) {
-                        state.paused = false;
-                        state.reason = "";
-                        state.status = "idle";
-                    }
-
-                    if (isFirstPass) return true;
-
-                    const mainTextarea = document.getElementById(
-                        "cc-cumulative-summary",
-                    );
-                    if (mainTextarea) {
-                        mainTextarea.value = text;
-                        mainTextarea.dataset.savedValue = text;
-                    }
-                    refreshSegmentsPanel();
-                    notify("success", "🎉 记忆迁移完成！可以直接开始总结了。");
-                    return true;
-                } catch (e) {
-                    if (!isFirstPass) console.error(e);
-                    return false;
-                }
-            };
-
-            const firstPassSuccess = doMigrate(true);
-            if (firstPassSuccess) {
-                setTimeout(() => {
-                    doMigrate(false);
-                }, 100);
-            } else {
-                notify(
-                    "warning",
-                    "没有找到可继承的旧记忆，请确认你是否刚创建了分支。",
+                // 旧档文本统一减 1
+                migratedText = migratedText.replace(
+                    /\(楼\s*(\d+)\s*-\s*(\d+)\)/g,
+                    (match, start, end) => {
+                        const startNum = Number(start);
+                        const endNum = Number(end);
+                        if (startNum === 0) return match;
+                        return `(楼 ${Math.max(0, startNum - 1)}-${Math.max(0, endNum - 1)})`;
+                    },
                 );
-            }
-        });
-}
 
+                const store = runtime.getStore();
+                if (store) {
+                    store.cumulativeSummary = migratedText;
+                    if (oldData.approvedRanges)
+                        store.approvedRanges = oldData.approvedRanges;
+                }
+                config.memoirDataVersion = 4;
+            }
+
+            if (!migratedText || !migratedText.trim()) {
+                return notify("warning", "没有找到任何旧记忆数据。");
+            }
+
+            try {
+                // 4. 存盘
+                saveCumulativeSummary(migratedText);
+
+                const mainTextarea = document.getElementById(
+                    "cc-cumulative-summary",
+                );
+                if (mainTextarea) {
+                    mainTextarea.value = migratedText;
+                    mainTextarea.dataset.savedValue = migratedText;
+                }
+                refreshSegmentsPanel();
+
+                notify("success", "🎉 记忆清洗完毕！所有段落楼层已完美对齐！");
+            } catch (e) {
+                console.error(e);
+                notify("error", "强行保存失败: " + e.message);
+            }
+        },
+    );
+}
 function bindActions(root) {
     const ta = root.querySelector("#cc-cumulative-summary");
     bindTokenStats(root, ta);

@@ -12,7 +12,28 @@ const ID = {
 };
 
 const THEMES = {
-    auto: null,
+    chestnut: {
+        bg: "#f5efe6",
+        surface: "#ede4d8",
+        fieldBg: "#faf6f0",
+        border: "#cdb9a4",
+        text: "#3d2e22",
+        dim: "#8a7663",
+        accent: "#b8814a",
+        accentSoft: "rgba(184,129,74,.16)",
+    },
+    auto: {
+        bg: "var(--SmartThemeBlurTintColor, #182028)",
+        surface: "var(--SmartThemeBlurTintColor, #232d39)",
+        fieldBg: "var(--SmartThemeChatTintColor, #121920)",
+        border: "var(--SmartThemeBorderColor, #435366)",
+        text: "var(--SmartThemeBodyColor, #eef3f7)",
+        dim: "var(--SmartThemeEmColor, #9eb0c3)",
+        accent: "var(--SmartThemeQuoteColor, #e4b35d)",
+        accentSoft:
+            "color-mix(in srgb, var(--SmartThemeQuoteColor, #e4b35d) 16%, transparent)",
+    },
+    // ... 后面保留你的 slate、ocean 等不变,
     slate: {
         bg: "#182028",
         surface: "#232d39",
