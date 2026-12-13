@@ -358,6 +358,7 @@ const FIX_LABEL = {
     dedupe: "health.fixDedupe",
     revalidate: "health.fixRevalidate",
     inherit: "health.fixInherit",
+    releaseLock: "health.fixReleaseLock",
 };
 
 function renderHealthRow(issue, step, isNext) {
@@ -377,6 +378,22 @@ function renderHealthRow(issue, step, isNext) {
 function renderHealth() {
     const report = analyzeSummaryHealth();
     const issues = report.issues.slice();
+
+    // 操作锁卡死：只有检测到（或刚被 busy 拦过）才出现，释放后自动消失
+    const lockState = getAutomationRuntime()?.stuck?.();
+    if (lockState) {
+        const stageKey = `health.stage.${lockState.stage}`;
+        const stageText = t(stageKey);
+        issues.unshift({
+            code: "lockStuck",
+            severity: "warning",
+            fix: "releaseLock",
+            params: {
+                stage: stageText === stageKey ? lockState.stage : stageText,
+                seconds: lockState.seconds,
+            },
+        });
+    }
     const isBranchRow = (issue) => String(issue.code).startsWith("branch");
 
     const severe = issues.filter(
@@ -480,6 +497,12 @@ function bindHealth(root) {
 
     root.querySelectorAll("[data-fix]").forEach((button) => {
         button.addEventListener("click", () => {
+            // 释放操作锁：只清内存状态，不动数据，也就不走修复流程
+            if (button.dataset.fix === "releaseLock") {
+                getAutomationRuntime()?.release?.();
+                refreshHealthSection();
+                return;
+            }
             const row = button.closest(".cc-health-row");
             const nextRow = root.querySelector('.cc-health-row[data-next="1"]');
             const nextFix = nextRow?.querySelector("[data-fix]")?.dataset.fix;

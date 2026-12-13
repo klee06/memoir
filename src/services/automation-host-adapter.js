@@ -1,5 +1,9 @@
 import { EXTENSION_ID } from "../constants.js";
 
+// 保存后回读校验的最长等待与轮询间隔（毫秒）
+const READBACK_TIMEOUT_MS = 1500;
+const READBACK_INTERVAL_MS = 120;
+
 // Host contracts checked against ST 1.19.0, 06bde939f:
 // st-context.js, chats.js hideChatMessageRange, script.js getChat/saveMetadata.
 export function getChatIdentity(context) {
@@ -105,7 +109,23 @@ export function createAutomationHost({
             wrapped.cause = error;
             throw wrapped;
         }
-        const stored = await read(target);
+        // 回读校验：ST 存盘是异步的，手机 IO 慢时第一次往往读到旧数据。
+        // 短暂轮询，既能把"其实存上了"救回来，又不会把"真没存上"当成成功。
+        let stored = await read(target);
+        if (!verify(stored)) {
+            const deadline = Date.now() + READBACK_TIMEOUT_MS;
+            while (Date.now() < deadline) {
+                await new Promise((resolve) =>
+                    setTimeout(resolve, READBACK_INTERVAL_MS),
+                );
+                try {
+                    stored = await read(target);
+                } catch {
+                    continue;
+                }
+                if (verify(stored)) break;
+            }
+        }
         assertCurrent(target);
         if (!verify(stored)) throw automationError("save-unconfirmed");
         return stored;

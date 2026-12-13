@@ -763,9 +763,20 @@ export function createAutomationService({
     let controller = null;
     let active = null;
     let stage = "idle";
+    let stageSince = Date.now();
+    // 手动操作被 busy 拦下时记录时间，供体检面板提示「释放」
+    let busyNoticeAt = 0;
+    // 没有活跃任务却卡在非 idle 状态超过这个时间，才算死锁
+    const STUCK_MS = 45000;
     let manualBusy = false;
+    let manualSince = 0;
     let lastTrigger = "";
     let generationTimedOut = false;
+
+    function changeStage(value) {
+        stage = value;
+        stageSince = Date.now();
+    }
     const state = () =>
         ensureAutomation(getStore(), host.identity()?.key || "");
     const notify = () => onChange();
@@ -838,6 +849,7 @@ export function createAutomationService({
         generationTimedOut = false;
         const signal = controller.signal;
         stage = "generating";
+        stageSince = Date.now();
         config.status = "generating";
         notify();
         try {
@@ -912,7 +924,7 @@ export function createAutomationService({
                     signal,
                     assertValid,
                     setStage: (value) => {
-                        stage = value;
+                        changeStage(value);
                         config.status = value;
                         notify();
                     },
@@ -1019,7 +1031,7 @@ export function createAutomationService({
             }
         } finally {
             controller = null;
-            stage = "idle";
+            changeStage("idle");
             notify();
         }
     }
@@ -1048,6 +1060,50 @@ export function createAutomationService({
         },
         get committing() {
             return stage === "committing" || stage === "hiding";
+        },
+        /**
+         * 卡死检测：只有「没有活跃任务却停在非 idle」或「刚被 busy 拦过一次」才报告，
+         * 正常生成/提交期间 active 存在，不会误报。
+         */
+        stuck() {
+            const now = Date.now();
+            const stale = stage !== "idle" && !active && now - stageSince >= STUCK_MS;
+            const manualStale =
+                manualBusy &&
+                !active &&
+                manualSince > 0 &&
+                now - manualSince >= STUCK_MS;
+            const flagged =
+                busyNoticeAt > 0 &&
+                (stage !== "idle" || manualBusy) &&
+                now - busyNoticeAt < 5 * 60 * 1000;
+            if (!stale && !manualStale && !flagged) return null;
+            const since = flagged
+                ? busyNoticeAt
+                : manualStale
+                  ? manualSince
+                  : stageSince;
+            return {
+                stage: stage === "idle" ? "manual" : stage,
+                seconds: Math.max(1, Math.round((now - since) / 1000)),
+            };
+        },
+        /** 释放卡死：中断悬挂的旧任务，只清内存里的锁，不动已保存的数据 */
+        release() {
+            // epoch++ 让旧任务在下一个校验点自行退出，避免它稍后回来覆盖状态
+            cancel();
+            controller = null;
+            active = null;
+            manualBusy = false;
+            busyNoticeAt = 0;
+            manualSince = 0;
+            changeStage("idle");
+            // 配置里的阶段也要归位，否则状态文字还停在"提交中"
+            const config = state();
+            if (config && ["committing", "hiding", "generating"].includes(config.status))
+                config.status = "idle";
+            notify();
+            return true;
         },
         schedule(trigger) {
             if (trigger && trigger === lastTrigger) return;
@@ -1102,10 +1158,39 @@ export function createAutomationService({
             action,
             { invalidate = false, recovery = false, settingsOnly = false } = {},
         ) {
-            if (this.committing || manualBusy) throw automationError("busy");
+            if (this.committing || manualBusy) {
+                const deadlock = this.stuck();
+                if (!active && deadlock) {
+                    // 自己这页残留的状态：直接复位，不让一句"请稍后重试"把人卡死
+                    manualBusy = false;
+                    busyNoticeAt = 0;
+                    changeStage("idle");
+                } else if (active) {
+                    // 上一批还在跑：等它结束（最多 8 秒），而不是立刻拒绝
+                    await Promise.race([
+                        Promise.resolve(active).catch(() => {}),
+                        new Promise((resolve) => setTimeout(resolve, 8000)),
+                    ]);
+                    if (this.committing || manualBusy) {
+                        busyNoticeAt = Date.now();
+                        // 让体检区立刻出现「释放」，不用等下次手动刷新
+                        notify();
+                        throw automationError("busy");
+                    }
+                } else {
+                    // 阶段交接的瞬间：给一点缓冲，避免正常保存被误判
+                    await new Promise((resolve) => setTimeout(resolve, 800));
+                    if (this.committing || manualBusy) {
+                        busyNoticeAt = Date.now();
+                        notify();
+                        throw automationError("busy");
+                    }
+                }
+            }
             const target = host.identity();
             if (!target) throw automationError("chat-changed");
             manualBusy = true;
+            manualSince = Date.now();
             try {
                 cancel();
                 if (active) await active;
@@ -1164,6 +1249,7 @@ export function createAutomationService({
                     : await invoke();
             } finally {
                 manualBusy = false;
+                manualSince = 0;
                 notify();
             }
         },
