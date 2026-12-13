@@ -11,6 +11,7 @@ import {
     overwriteApprovedRanges,
     saveCumulativeSummary,
 } from "../state/chat-segment-store.js";
+import { stripSummaryHeaderLines } from "../utils.js";
 import { DEFAULT_SETTINGS } from "../state/defaults.js";
 import { runSummaryProvider } from "./provider-router.js";
 import { hashMessageRange } from "./segment-hash-service.js";
@@ -140,7 +141,9 @@ export async function runFusionCompression({
     let response;
 
     try {
-        response = await runSummaryProvider(providerRequest, settings);
+        response = await runSummaryProvider(providerRequest, settings, {
+                kind: "fusion",
+            });
     } catch (error) {
         if (!shouldRetryFusionFailure(error)) {
             throw error;
@@ -166,7 +169,9 @@ export async function runFusionCompression({
         });
 
         try {
-            response = await runSummaryProvider(providerRequest, settings);
+            response = await runSummaryProvider(providerRequest, settings, {
+                kind: "fusion",
+            });
         } catch (error) {
             if (!shouldRetryFusionFailure(error)) {
                 throw error;
@@ -177,7 +182,7 @@ export async function runFusionCompression({
         }
     }
 
-    let finalBody = String(response?.archiveSummary || "").trim();
+    let finalBody = stripSummaryHeaderLines(response?.archiveSummary);
     if (!finalBody) {
         localFallbackUsed = true;
         fallbackReason ||= emptyRetryUsed

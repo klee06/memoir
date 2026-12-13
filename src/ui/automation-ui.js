@@ -29,8 +29,14 @@ export function mountAutomationUi(service) {
     const action = (id, fn) => byId(id)?.addEventListener("click", async () => {
         try { await fn(); refreshAutomationUi(true); }
         catch (error) {
-            runtime.state().reason = error.code || "generation-failed";
-            notify("warning", reasonText(runtime.state().reason));
+            // 真实原因要能看见：控制台留全量，提示里带 code（认不出的 code 直接显示原文）
+            console.error("[memoir] 自动操作失败", error);
+            const code = error?.code || "";
+            runtime.state().reason = code || "generation-failed";
+            const text = code
+                ? reasonText(code)
+                : String(error?.message || t("automation.reason.generation-failed"));
+            notify("warning", text);
             refreshAutomationUi();
         }
     });
@@ -39,11 +45,12 @@ export function mountAutomationUi(service) {
         const patch = { mode: byId("mode").value, batchSize: Number(byId("batch").value),
             keepRecent: Number(byId("keep").value), hideAfterApprove: byId("hide").checked };
         if (patch.mode !== "manual" && !runtime.host.capable()) throw { code: "capability-unavailable" };
+        // settingsOnly：只改配置时不该被"消息指纹"挡住（分支里指纹天然会对不上）
         await runtime.manual(async target => {
             const reason = patch.mode === "manual" ? "" : automaticProviderReady(getSettings());
             Object.assign(runtime.state(), patch, { paused: !!reason, reason, status: reason ? "paused" : "waiting" });
             await runtime.actions.saveState(target);
-        });
+        }, { settingsOnly: true });
         formDirty = false;
         if (patch.mode !== "manual") runtime.schedule();
     });
@@ -172,10 +179,19 @@ export function refreshAutomationUi(force = false) {
     byId("next").textContent = selected.range
         ? `${t("automation.next")}: ${selected.range.startFloor}–${selected.range.endFloor} · ${t("automation.keepRecent")}: ${config.keepRecent}`
         : reasonText(selected.reason || "waiting");
-    byId("reason").textContent = config.reason ? reasonText(config.reason) : "";
+    const reason = byId("reason");
+    const lastError = config.lastError;
+    if (reason) {
+        reason.textContent = lastError
+            ? `⚠️ ${t("automation.lastError")}：${lastError.message || lastError.code}`
+            : config.reason
+              ? reasonText(config.reason)
+              : "";
+        reason.style.color = lastError ? "#c0392b" : "";
+    }
     const settings = getSettings();
     byId("profile").textContent =
-        `${t("automation.profile")}: ${settings.promptProfileId} / ${settings.stylePatchId} / ${settings.summaryGenerationMode}${settings.summaryGenerationMode === "independent-api" ? ` / ${settings.independentApiConfig.model}` : ""}`;
+        `${t("automation.profile")}: ${settings.promptProfileId} / ${settings.stylePatchId} / ${settings.summaryGenerationMode}${settings.summaryGenerationMode === "independent-api" ? ` / ${settings.independentApiConfig?.model || t("automation.profileUnset")}` : ""}`;
     const unresolved =
         config.journal &&
         !["completed", "undone", "invalidated"].includes(config.journal.phase);

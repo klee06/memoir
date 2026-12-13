@@ -85,6 +85,7 @@ export async function generateDraftForRange({
         response = await runSummaryProvider(providerRequest, settings, {
             signal,
             automatic,
+            kind: automatic ? "auto" : "manual",
         });
     } catch (error) {
         if (!shouldRetrySummaryFailure(error)) {
@@ -126,6 +127,7 @@ export async function generateDraftForRange({
             response = await runSummaryProvider(providerRequest, settings, {
                 signal,
                 automatic,
+                kind: automatic ? "auto" : "manual",
             });
         } catch (error) {
             if (!shouldRetrySummaryFailure(error)) {
@@ -150,7 +152,12 @@ export async function generateDraftForRange({
         localFallbackUsed = true;
     }
 
-    const archiveSummary = String(response.archiveSummary || "").trim();
+    // 🐼 小熊猫：终极清洗，直接干掉 LLM 可能吐出来的“【累计总结】”
+    // 🐼 原地清洗掉“【累计总结】”这个幽灵
+    const archiveSummary = String(response.archiveSummary || "")
+        .trim()
+        .replace(/【累计总结】\(楼\s*\d+-\d+\)\n?/g, "")
+        .trim();
     response = {
         ...response,
         archiveSummary,

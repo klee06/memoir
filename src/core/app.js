@@ -121,7 +121,7 @@ export async function initializeApp() {
                                 config.journal.phase,
                             )
                         ) {
-                            config.journal = null;
+
                         }
                         refreshAutomationUi();
                         automation.schedule("init-force-" + Date.now());
@@ -279,13 +279,19 @@ function scheduleHiddenStateRefresh() {
 }
 
 function getChatVisibilitySignature() {
-    return getChatMessages()
-        .map((message) => (message?.is_system === true ? "1" : "0"))
-        .join("");
+    // 滚动哈希，不产生临时数组/字符串：长聊天（几千楼）每秒跑一次也没有 GC 抖动
+    const messages = getChatMessages();
+    let hash = 0;
+    for (let i = 0; i < messages.length; i += 1) {
+        const bit = messages[i]?.is_system === true ? 1 : 0;
+        hash = (hash * 131 + bit + 1) % 2147483647;
+    }
+    return hash;
 }
 
 function registerChatVisibilityMonitor() {
     lastChatVisibilitySignature = getChatVisibilitySignature();
+    // 200ms → 1000ms：主路径已由 MutationObserver 覆盖，这里只做兜底
     chatVisibilityMonitor ??= setInterval(() => {
         const currentSignature = getChatVisibilitySignature();
         if (currentSignature === lastChatVisibilitySignature) {
@@ -294,7 +300,7 @@ function registerChatVisibilityMonitor() {
 
         lastChatVisibilitySignature = currentSignature;
         scheduleHiddenStateRefresh();
-    }, 200);
+    }, 1000);
 }
 
 async function handleOpenAiPresetChanged() {

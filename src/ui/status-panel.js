@@ -1,4 +1,5 @@
 import { t } from "../i18n.js";
+import { notify } from "../utils.js";
 import { getCurrentChatId, getChatMessages } from "../core/context.js";
 import { getSettings, isIndependentApiConfigured } from "../state/settings-store.js";
 import {
@@ -12,39 +13,57 @@ import {
     getPendingRanges,
     getSummarizedRanges,
 } from "../services/range-state-service.js";
+import { revalidateChangedRanges } from "../services/range-revalidate-service.js";
+import { collectDuplicateGroups } from "../services/health-check-service.js";
+import { openDuplicatePanel } from "./duplicate-panel.js";
+import { onRefresh } from "./refresh-bus.js";
 
-// 小熊猫专门用来把 range 原样显示
-function formatRangesForDisplay(ranges) {
-    if (!ranges || ranges.length === 0) return "(none)";
+const CHIP_LIMIT = 6;
+const expandedKeys = new Set();
 
-    // 1. 如果是数组，遍历拼接
-    if (Array.isArray(ranges)) {
-        return ranges
-            .map((r) => {
-                const start = r.startMes !== undefined ? r.startMes : r.start;
-                const end = r.endMes !== undefined ? r.endMes : r.end;
-                if (start === undefined || end === undefined) return "?(未知)";
-                return `${start}-${end}`;
-            })
-            .join(", ");
+function rangeKey(range) {
+    return `${range.start}-${range.end}`;
+}
+
+function renderChips(ranges, { danger = false, duplicateKeys = new Set(), key = "" } = {}) {
+    if (!ranges || ranges.length === 0) {
+        return `<span class="cc-status-floor-value cc-status-floor-empty">(none)</span>`;
     }
 
-    // 2. 如果是单个对象
-    if (typeof ranges === "object") {
-        const start =
-            ranges.startMes !== undefined ? ranges.startMes : ranges.start;
-        const end = ranges.endMes !== undefined ? ranges.endMes : ranges.end;
-        if (start === undefined || end === undefined) return "?(未知)";
-        return `${start}-${end}`;
-    }
-    return "(none)";
+    const expanded = expandedKeys.has(key);
+    const shown = expanded ? ranges : ranges.slice(0, CHIP_LIMIT);
+    const hidden = ranges.length - shown.length;
+
+    const chips = shown
+        .map((range) => {
+            const label =
+                range.start === range.end
+                    ? `${range.start}`
+                    : `${range.start}-${range.end}`;
+            const classes = [
+                "cc-status-floor-value",
+                "cc-status-floor-range",
+                danger ? "cc-status-floor-danger" : "",
+                duplicateKeys.has(rangeKey(range)) ? "cc-status-floor-dup" : "",
+            ]
+                .filter(Boolean)
+                .join(" ");
+            return `<span class="${classes}">${label}</span>`;
+        })
+        .join("");
+
+    const toggle = expanded
+        ? `<button type="button" class="cc-status-floor-toggle" data-toggle="${key}">${t("status.collapse")}</button>`
+        : hidden > 0
+          ? `<button type="button" class="cc-status-floor-toggle" data-toggle="${key}">+${hidden} ${t("status.expand")}</button>`
+          : "";
+
+    return `<span class="cc-status-floor-values">${chips}${toggle}</span>`;
 }
 
 export function refreshStatusPanel() {
     const box = document.getElementById("cc-status-box");
-    if (!box) {
-        return;
-    }
+    if (!box) return;
 
     const settings = getSettings();
     const ranges = listApprovedRanges();
@@ -55,12 +74,14 @@ export function refreshStatusPanel() {
     const ready = isIndependentApiConfigured(settings);
 
     const chatId = getCurrentChatId() || t("status.chatIdNone");
-    const msgCount = getChatMessages().length - 1; // 37条消息显示为 36楼
+    const msgCount = getChatMessages().length - 1;
 
-    const summarized = formatRangesForDisplay(getSummarizedRanges());
-    const hidden = formatRangesForDisplay(getHiddenRanges());
-    const pending = formatRangesForDisplay(getPendingRanges());
-    const changedFloors = formatRangesForDisplay(getChangedRanges());
+    const summarized = getSummarizedRanges();
+    const hidden = getHiddenRanges();
+    const pending = getPendingRanges();
+    const changedFloors = getChangedRanges();
+    const duplicates = collectDuplicateGroups();
+    const duplicateKeys = new Set(duplicates.map((group) => group.key));
 
     box.innerHTML = `
       <div class="cc-status-grid">
@@ -87,23 +108,84 @@ export function refreshStatusPanel() {
         </div>
       </div>
       <div class="cc-status-floors">
-        ${floorStatusItem(t("status.summarizedFloors"), summarized)}
-        ${floorStatusItem(t("status.hiddenFloors"), hidden)}
-        ${floorStatusItem(t("status.pendingFloors"), pending)}
-        ${floorStatusItem(t("status.changedFloors"), changedFloors, { danger: changedFloors !== "(none)" })}
+        ${floorStatusItem(t("status.summarizedFloors"), summarized, {
+            key: "summarized",
+            duplicateKeys,
+            action:
+                duplicates.length > 0
+                    ? `<button type="button" id="cc-status-duplicate" class="cc-status-floor-btn">${esc(t("status.handleDuplicate", { count: duplicates.length }))}</button>`
+                    : "",
+        })}
+        ${floorStatusItem(t("status.hiddenFloors"), hidden, { key: "hidden" })}
+        ${floorStatusItem(t("status.pendingFloors"), pending, { key: "pending" })}
+        ${floorStatusItem(t("status.changedFloors"), changedFloors, {
+            key: "changed",
+            danger: changedFloors.length > 0,
+            action:
+                changedFloors.length > 0
+                    ? `<button type="button" id="cc-status-revalidate" class="cc-status-floor-btn" title="${esc(t("status.revalidateHint"))}">${esc(t("status.revalidate"))}</button>`
+                    : "",
+        })}
       </div>`;
+
+    box.querySelectorAll("[data-toggle]").forEach((button) => {
+        button.addEventListener("click", () => {
+            const key = button.dataset.toggle;
+            if (expandedKeys.has(key)) expandedKeys.delete(key);
+            else expandedKeys.add(key);
+            refreshStatusPanel();
+        });
+    });
+
+    bindRevalidateButton(box);
+    box.querySelector("#cc-status-duplicate")?.addEventListener("click", () => {
+        openDuplicatePanel();
+    });
 }
 
-function floorStatusItem(label, value, { danger = false } = {}) {
-    const empty = value === "(none)";
-    const valueClass = [
-        "cc-status-floor-value",
-        empty ? "cc-status-floor-empty" : "cc-status-floor-range",
-        danger ? "cc-status-floor-danger" : "",
-    ].filter(Boolean).join(" ");
-    return `<div class="cc-status-floor-item"><span>${esc(label)}</span><span class="${valueClass}">${esc(value)}</span></div>`;
+function bindRevalidateButton(box) {
+    const button = box.querySelector("#cc-status-revalidate");
+    if (!button) return;
+
+    button.addEventListener("click", async () => {
+        if (button.dataset.busy === "1") return;
+        button.dataset.busy = "1";
+        button.disabled = true;
+        const label = button.textContent;
+        button.textContent = t("status.revalidateRunning");
+
+        try {
+            const result = await revalidateChangedRanges();
+            if (result.aborted || result.failed > 0) {
+                notify("warning", t("status.revalidatePartial", {
+                    count: result.updated,
+                    failed: result.failed,
+                }));
+            } else if (result.total === 0) {
+                notify("success", t("status.revalidateNone"));
+            } else {
+                notify("success", t("status.revalidateDone", {
+                    count: result.updated,
+                }));
+            }
+        } catch (error) {
+            notify("error", String(error?.message || error));
+        } finally {
+            button.dataset.busy = "";
+            button.disabled = false;
+            button.textContent = label;
+            refreshStatusPanel();
+        }
+    });
+}
+
+function floorStatusItem(label, ranges, options = {}) {
+    const { action = "" } = options;
+    return `<div class="cc-status-floor-item"><span class="cc-status-floor-label">${esc(label)}</span>${renderChips(ranges, options)}${action}</div>`;
 }
 
 function esc(s) {
     return String(s || "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
+
+onRefresh(refreshStatusPanel);

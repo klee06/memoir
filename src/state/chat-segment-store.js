@@ -3,100 +3,12 @@ import {
     getChatMessages,
     getCurrentChatKey,
 } from "../core/context.js";
-import { hashMessageRange } from "../services/segment-hash-service.js";
 import { ensureAutomation } from "./automation-store.js";
+import { stripSummaryHeaderLines } from "../utils.js";
 import { saveMetadataDebounced } from "/scripts/extensions.js";
+import { requestRecord } from "../services/state-snapshot-service.js";
 
 const runtimeDrafts = [];
-function migrateLegacyData() {
-    const store = ensureChatStore();
-
-    if (!store.approvedRanges || store.approvedRanges.length === 0) return; // 没数据，不处理
-
-    // 🐼 智能探测：如果第一个区间从 1 开始，说明是旧数据（老师原版1索引）
-    // 如果从 0 开始，说明是新数据（你的0索引版），直接跳过
-    const firstRange = store.approvedRanges[0];
-    if (firstRange.startMes === 0 && firstRange.startFloor === 0) {
-        return; // 已经是 0 索引了，不需要处理
-    }
-
-    // 下面开始执行楼层减 1 的逻辑...
-
-    // 1. 把总结正文里写死的 “(楼 1-210)” 改为 “(楼 0-209)”
-    const fixText = (text) => {
-        if (!text) return text;
-        return text.replace(/\(楼\s*(\d+)-(\d+)\)/g, (match, start, end) => {
-            const newStart = Math.max(0, Number(start) - 1);
-            const newEnd = Math.max(0, Number(end) - 1);
-            return `(楼 ${newStart}-${newEnd})`;
-        });
-    };
-
-    store.cumulativeSummary = fixText(store.cumulativeSummary);
-    store.approvedBaselineSummary = fixText(store.approvedBaselineSummary);
-
-    // 2. 升级已确认楼层区间
-    if (store.approvedRanges && store.approvedRanges.length > 0) {
-        const messages = getChatMessages();
-        for (const range of store.approvedRanges) {
-            range.startMes = Math.max(0, range.startMes - 1);
-            range.endMes = Math.max(0, range.endMes - 1);
-            range.startFloor = range.startMes;
-            range.endFloor = range.endMes;
-
-            if (range.title) {
-                range.title = range.title.replace(
-                    /\(楼\s*(\d+)-(\d+)\)/g,
-                    `(楼 ${range.startMes}-${range.endMes})`,
-                );
-            }
-
-            const sourceMessages = messages.slice(
-                range.startMes,
-                range.endMes + 1,
-            );
-            hashMessageRange(sourceMessages, range.hashVersion || 2).then(
-                (newHash) => {
-                    range.sourceHash = newHash;
-                },
-            );
-        }
-    }
-
-    // 3. 升级基线区间
-    if (
-        store.approvedBaselineRanges &&
-        store.approvedBaselineRanges.length > 0
-    ) {
-        for (const range of store.approvedBaselineRanges) {
-            range.startMes = Math.max(0, range.startMes - 1);
-            range.endMes = Math.max(0, range.endMes - 1);
-            range.startFloor = range.startMes;
-            range.endFloor = range.endMes;
-            if (range.title) {
-                range.title = range.title.replace(
-                    /\(楼\s*(\d+)-(\d+)\)/g,
-                    `(楼 ${range.startMes}-${range.endMes})`,
-                );
-            }
-        }
-    }
-
-    // 4. 升级草稿
-    if (store.pending && store.pending.range) {
-        store.pending.range.startMes = Math.max(
-            0,
-            store.pending.range.startMes - 1,
-        );
-        store.pending.range.endMes = Math.max(
-            0,
-            store.pending.range.endMes - 1,
-        );
-        store.pending.range.startFloor = store.pending.range.startMes;
-        store.pending.range.endFloor = store.pending.range.endMes;
-    }
-    store.memoirDataVersion = 3; // 🐼 强行打上最新补丁
-}
 
 export function listDrafts() {
     const key = getCurrentChatKey();
@@ -182,6 +94,7 @@ export function saveCumulativeSummary(text) {
 
     // 执行存盘
     saveMetadataDebounced();
+    requestRecord("保存");
     return store.cumulativeSummary;
 }
 
@@ -191,6 +104,7 @@ export function resetCumulativeSummaryToBaseline() {
     store.approvedRanges = structuredClone(store.approvedBaselineRanges || []);
     store.updatedAt = Date.now();
     saveMetadataDebounced();
+    requestRecord("恢复原版");
     return store.cumulativeSummary;
 }
 
@@ -203,6 +117,7 @@ export function clearAllApprovedSummaries() {
     store.approvedBaselineRanges = [];
     store.updatedAt = Date.now();
     saveMetadataDebounced();
+    requestRecord("清空全部");
 }
 
 function assertHistoryAvailable(nextText) {
@@ -240,16 +155,16 @@ export function overwriteApprovedRanges(
     }
     store.updatedAt = Date.now();
     saveMetadataDebounced();
+    requestRecord("写入区间");
     return store.approvedRanges;
 }
 
 export function appendApprovedSummary(archiveSummary, rangeMeta) {
     const store = ensureChatStore();
-    const block = String(archiveSummary || "").trim();
+    const block = stripSummaryHeaderLines(archiveSummary);
     if (!block) {
         return getCumulativeSummary();
     }
-
     const nextIndex = (store.approvedRanges?.length || 0) + 1;
     const title = `【第${nextIndex}次总结】(楼 ${Number(rangeMeta.startMes)}-${Number(rangeMeta.endMes)})`;
     const titledBlock = `${title}\n${block}`;
@@ -273,6 +188,7 @@ export function appendApprovedSummary(archiveSummary, rangeMeta) {
     store.approvedBaselineRanges = structuredClone(store.approvedRanges);
     store.updatedAt = Date.now();
     saveMetadataDebounced();
+    requestRecord("采纳总结");
     return store.cumulativeSummary;
 }
 

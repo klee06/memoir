@@ -28,6 +28,33 @@ export function normalizeChatCompletionsUrl(apiUrl) {
 }
 
 /**
+ * 去掉模型正文开头重复的总结标题行。
+ * 融合压缩或部分模型会把「【累计总结】(楼 x-y)」这类标题一起吐出来，
+ * 而调用方已经按记录补了「【第N次总结】(楼 x-y)」，不去掉就会多出一行。
+ */
+export function stripSummaryHeaderLines(body) {
+    const lines = String(body || "")
+        .replace(/\r\n/g, "\n")
+        .split("\n");
+    let index = 0;
+    while (index < lines.length && !lines[index].trim()) {
+        index++;
+    }
+    while (
+        index < lines.length &&
+        /^【\s*(?:累计总结|融合总结|第\s*-?\d+\s*次总结)\s*】/.test(
+            lines[index].trim(),
+        )
+    ) {
+        index++;
+    }
+    while (index < lines.length && !lines[index].trim()) {
+        index++;
+    }
+    return lines.slice(index).join("\n").trim();
+}
+
+/**
  * Show a toast notification via SillyTavern's toastr.
  */
 export function notify(type, message) {

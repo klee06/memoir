@@ -329,14 +329,6 @@ export function notifySummaryStatus(status, payload = {}) {
         title = "Memoir 自动化失败";
         message = `总结 ${rangeText} 失败：${reasonText}${codeText}`;
         bgColor = "#ef4444"; // 红色
-
-        // 🚨 核心特判：如果是因为没点一键迁移引起的，改成黄色友好提示
-        if (payload.code === "stale-tab") {
-            title = "Memoir 提示";
-            message =
-                "请先在【总结区】点击【✨ 一键拉取原聊天记忆】，再进行总结操作哦。";
-            bgColor = "#f59e0b"; // 黄色
-        }
     } else if (status === "success") {
         if (payload.mode === "draft") {
             message = `总结 ${rangeText} 成功！草稿已生成，请点击面板进入审查。`;

@@ -2,7 +2,6 @@ import { getCurrentChatKey } from "../core/context.js";
 import { t, translateOperationError } from "../i18n.js";
 import { normalizeContentCompatibilityPatchText } from "../prompts/prompt-registry.js";
 import {
-    approveDraft,
     getCurrentDraft,
     rejectDraft,
 } from "../services/approval-service.js";
@@ -13,7 +12,12 @@ import {
 import { syncInjectionPrompt } from "../services/injection-service.js";
 import { getSuggestedDraftRange } from "../services/range-suggestion-service.js";
 import { generateDraftForRange } from "../services/summary-draft-service.js";
-import { getDraft, saveDraftSegment } from "../state/chat-segment-store.js";
+import {
+    getDraft,
+    saveDraftSegment,
+    updateDraftStatus,
+    clearInactiveDrafts,
+} from "../state/chat-segment-store.js";
 import {
     getSettings,
     updateIndependentApiConfig,
@@ -115,14 +119,19 @@ export function bindDraftPanel() {
                                     target,
                                 );
                         } else {
-                            // 如果是手动生成的草稿，强行洗白它的状态！
+                            // 手动生成的草稿：同样走 journal，保证“撤销最近采用”能回滚
                             const state = getAutomationRuntime()?.state();
                             if (state) {
                                 state.paused = false;
                                 state.reason = "";
                                 state.status = "idle";
                             }
-                            result = await approveDraft(draft?.id);
+                            result = await getAutomationRuntime().actions.adoptDraft(
+                                target,
+                                draft,
+                            );
+                            if (draft?.id) updateDraftStatus(draft.id, "approved");
+                            clearInactiveDrafts();
                         }
                         currentDraftId = null;
                         await syncInjectionPrompt();

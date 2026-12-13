@@ -96,7 +96,15 @@ export function createAutomationHost({
     async function save(target, verify) {
         assertCurrent(target);
         // The native saver can swallow errors. Only a fixed-target readback is evidence.
-        await getContext().saveChat();
+        try {
+            await getContext().saveChat();
+        } catch (error) {
+            // 原生保存偶尔会抛裸错误（没有 code），这里补一个能读懂的码，
+            // 否则外面只能显示"自动操作失败"，看不出是保存这一步挂的。
+            const wrapped = automationError("save-failed");
+            wrapped.cause = error;
+            throw wrapped;
+        }
         const stored = await read(target);
         assertCurrent(target);
         if (!verify(stored)) throw automationError("save-unconfirmed");

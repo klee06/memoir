@@ -2,7 +2,6 @@ import {
     appendSummaryToStore,
     compactDraft,
     ensureAutomation,
-    sameSummary,
     summarySnapshot,
 } from "../state/automation-store.js";
 import { notifySummaryStatus } from "../ui/reminder-ui.js";
@@ -17,6 +16,40 @@ import {
     selectAutomaticRange,
 } from "./automation-policy.js";
 import { hashMessageRange } from "./segment-hash-service.js";
+import { detectLegacyFloors } from "./health-check-service.js";
+import { contentRanges, isKnownDocState, markResumePoint } from "./state-snapshot-service.js";
+
+const GENERATION_TIMEOUT_MS = 240_000;
+
+function withTimeout(promise, ms, onTimeout) {
+    return new Promise((resolve, reject) => {
+        let settled = false;
+        const timer = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            try {
+                onTimeout?.();
+            } catch {
+                /* ignore */
+            }
+            reject(automationError("timeout"));
+        }, ms);
+        promise.then(
+            (value) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                resolve(value);
+            },
+            (error) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                reject(error);
+            },
+        );
+    });
+}
 
 function permission(config) {
     return JSON.stringify([
@@ -72,6 +105,89 @@ async function verifyApprovedSources(store, messages) {
     }
 }
 
+/**
+ * 下面两个是"手动操作前对账"的公共实现。
+ * 必须是模块级函数：createAutomationActions 和 createAutomationService 两个作用域都要用，
+ * 之前它们只挂在一个作用域里，另一处引用直接 ReferenceError（没有 code，界面只会显示
+ * "自动操作失败"），把真正原因吃掉了。
+ */
+/**
+ * 内容指纹：只比正文、区间（剥掉 changed/updatedAt 等显示标记）、基准。
+ * 不能用 summarySnapshot 直接比 —— 进了聊天页会重算 changed，
+ * 盘上还是旧标记，于是"第一次点什么都报不同步"。
+ */
+function contentKey(storeOrSnapshot) {
+    if (!storeOrSnapshot) return "";
+    const summary = String(
+        storeOrSnapshot.cumulativeSummary ?? storeOrSnapshot.summary ?? "",
+    );
+    const ranges =
+        storeOrSnapshot.approvedRanges ?? storeOrSnapshot.ranges ?? [];
+    const baselineSummary = String(
+        storeOrSnapshot.approvedBaselineSummary ??
+            storeOrSnapshot.baselineSummary ??
+            "",
+    );
+    const baselineRanges =
+        storeOrSnapshot.approvedBaselineRanges ??
+        storeOrSnapshot.baselineRanges ??
+        [];
+    return JSON.stringify([
+        summary,
+        contentRanges(ranges),
+        baselineSummary,
+        contentRanges(baselineRanges),
+    ]);
+}
+
+/**
+ * 这里的"一样"一律指内容一样（正文 + 区间 + 基准），
+ * 不含 changed/updatedAt 这类显示标记 —— 否则只要进页面重算一次标记，
+ * 就会和盘上的旧标记"不一样"，把所有手动操作都拦下来。
+ */
+function sameSummary(left, right) {
+    return contentKey(left) === contentKey(right);
+}
+
+/**
+ * 只有"还在跑"的任务日志才算冲突；completed/undone/invalidated 都已经终结，
+ * 拿它拦人只会让分支里每一下都报"不同步"（分支的旧日志是原聊天留下的）。
+ */
+function activeJournalId(config) {
+    const journal = config?.journal;
+    if (!journal) return "";
+    if (["completed", "undone", "invalidated"].includes(journal.phase)) return "";
+    return String(journal.taskId || "");
+}
+
+function inSyncWithDisk({ host, getStore }, remote, config, { settingsOnly = false } = {}) {
+    return (
+        Boolean(remote) &&
+        contentKey(remote.store) === contentKey(getStore()) &&
+        (settingsOnly ||
+            sourceSignature(remote.messages) ===
+                sourceSignature(host.context().chat)) &&
+        remote.store.automation?.pending?.id === config.pending?.id &&
+        activeJournalId(remote.store.automation) === activeJournalId(config)
+    );
+}
+
+/**
+ * 盘上落后于本页时先落盘再比对。
+ * 只在"盘上这一格是我们自己历史里的一格"时才敢这么做：那说明只是
+ * 文件还没写完（刚生成完、刚采纳、刚建分支）。盘上是从没见过的内容，
+ * 说明别的标签页改过 → 不能覆盖，照常报冲突。
+ */
+async function syncDiskThenRead(host, target, remote) {
+    if (!isKnownDocState(remote?.store)) return remote;
+    try {
+        await host.save(target, () => true);
+    } catch {
+        /* 落盘失败就维持原样，后面照常比对 */
+    }
+    return host.capable() ? await host.read(target) : null;
+}
+
 export function createAutomationActions({
     host,
     getStore,
@@ -83,23 +199,39 @@ export function createAutomationActions({
 }) {
     const currentState = () =>
         ensureAutomation(getStore(), host.identity()?.key || "");
+    // 只比"会丢就会出事"的字段，不再整份 JSON 全等：
+    // 主题/版本/其它插件写进来的字段顺序变化都不该被判成"没存上"。
+    const settingsKey = (config) =>
+        JSON.stringify({
+            mode: String(config?.mode || ""),
+            batchSize: Number(config?.batchSize) || 0,
+            keepRecent: Number(config?.keepRecent) || 0,
+            hideAfterApprove: config?.hideAfterApprove === true,
+            paused: config?.paused === true,
+            reason: String(config?.reason || ""),
+            owner: String(config?.ownerChatKey || ""),
+            phase: String(config?.journal?.phase || ""),
+            pending: String(config?.pending?.id || ""),
+        });
+
     const saveState = (target) => {
         // 🐼 获取版本
 
-        const expectedState = JSON.stringify(getStore().automation);
+        const expectedState = settingsKey(getStore().automation);
         const expected = summarySnapshot(getStore());
 
         return host.save(
             target,
             (saved) =>
                 sameSummary(saved.store, expected) &&
-                JSON.stringify(saved.store.automation) === expectedState,
+                settingsKey(saved.store.automation) === expectedState,
         );
     };
 
     async function saveTerminalPhase(target, journal, phase, fallback) {
         journal.phase = phase;
         currentState().status = phase;
+        if (phase === "completed") currentState().lastError = null;
         try {
             await saveState(target);
         } catch (error) {
@@ -229,20 +361,37 @@ export function createAutomationActions({
             setTimeout(() => {
                 const service = getAutomationRuntime();
                 if (service) service.schedule("auto-resume-" + Date.now());
-            }, 500);
+            }, 1500);
         }
     }
 
     async function commit(target, draft, before, assertValid = () => {}) {
         await validateDraft(target, draft, before);
-        const remote = await host.read(target);
+        let remote = await host.read(target);
         host.assertCurrent(target);
-        if (
-            !sameSummary(remote.store, before) ||
-            sourceSignature(remote.messages) !==
-                sourceSignature(host.context().chat)
-        ) {
-            throw automationError("stale-tab");
+        const inSync = () =>
+            contentKey(remote.store) === contentKey(before) &&
+            sourceSignature(remote.messages) ===
+                sourceSignature(host.context().chat);
+        if (!inSync()) {
+            // 盘上有别的页面正在跑的任务 → 不能靠"先落盘"蒙混过去，直接冲突
+            const theirs = activeJournalId(remote?.store?.automation);
+            const theirPending = remote?.store?.automation?.pending?.id;
+            if (theirs || theirPending) throw automationError("stale-tab");
+            // 盘上落后（刚生成完还没写完）→ 先落盘，再比一次
+            remote = await syncDiskThenRead(host, target, remote);
+            host.assertCurrent(target);
+        }
+        if (!inSync()) {
+            // 只是"消息指纹"对不上、但两边的总结内容完全一致：
+            // 写回不会丢掉任何人写过的总结，可以继续（ST 自己的 integrity 校验
+            // 会拦住真正的并发覆盖）。分支里消息字段被规范化过就会撞上这种情况。
+            if (contentKey(remote?.store) !== contentKey(before)) {
+                throw automationError("stale-tab");
+            }
+            console.warn(
+                "[memoir] 消息指纹与存档不一致，但总结内容一致，继续提交",
+            );
         }
         await verifyApprovedSources(getStore(), host.context().chat);
         await validateDraft(target, draft, before);
@@ -292,6 +441,7 @@ export function createAutomationActions({
         signal,
         assertValid,
         setStage,
+        onTimeout,
     }) {
         notifySummaryStatus("generating", { range });
         const settingsSignature = generationSettingsSignature(settings);
@@ -299,12 +449,27 @@ export function createAutomationActions({
         const sourceVisibility = visibilitySignature(
             host.context().chat.slice(range.startMes, range.endMes + 1),
         );
-        const draft = await generate({
-            ...range,
-            settings,
-            signal,
-            automatic: true,
-        });
+        const draft = await withTimeout(
+            generate({
+                ...range,
+                settings,
+                signal,
+                automatic: true,
+            }),
+            GENERATION_TIMEOUT_MS,
+            onTimeout,
+        );
+        if (draft.providerInfo?.localFallbackUsed) {
+            const reason =
+                draft.providerInfo.localFallbackReason ||
+                draft.response?.parseError ||
+                "接口返回空内容或内容被过滤";
+            config.lastError = {
+                code: "empty-response",
+                message: String(reason),
+                at: Date.now(),
+            };
+        }
         draft.visibilitySignature = sourceVisibility;
         assertValid();
         config.pending = compactDraft(draft);
@@ -509,7 +674,60 @@ export function createAutomationActions({
         // A human approval from the workspace never opts into hiding.
         config.paused = true;
         config.reason = "manual-operation";
+        // 这一步是"采纳总结"，撤销它时顺带把暂停解掉
+        markResumePoint();
         await saveTerminalPhase(target, journal, "completed", "saved");
+        return {
+            range: draft.range,
+            cumulativeSummary: getStore().cumulativeSummary,
+        };
+    }
+
+    // 人工审核（草稿面板）采用：和自动采用一样写 journal，保证「撤销最近采用」可用
+    async function adoptDraft(target, draft) {
+        if (!draft?.range || !draft?.sourceHash) {
+            throw automationError("draft-unavailable");
+        }
+        host.assertCurrent(target);
+        const messages = host
+            .context()
+            .chat.slice(draft.range.startMes, draft.range.endMes + 1);
+        if (
+            draft.chatKey !== target.key ||
+            messages.length !== draft.range.endMes - draft.range.startMes + 1 ||
+            (await hashMessageRange(messages, draft.hashVersion || 1)) !==
+                draft.sourceHash
+        ) {
+            throw automationError("source-changed");
+        }
+        const config = currentState();
+        const before = summarySnapshot(getStore());
+        const taskId = draft.id || `manual_${Date.now()}`;
+        config.journal = {
+            taskId,
+            ownerChatKey: target.key,
+            phase: "committing",
+            before,
+            draft: compactDraft(draft),
+            range: structuredClone(draft.range),
+            sourceHash: draft.sourceHash,
+            hashVersion: draft.hashVersion || 2,
+            hiddenIndexes: [],
+            createdAt: Date.now(),
+        };
+        appendSummaryToStore(getStore(), draft, taskId);
+        config.journal.after = summarySnapshot(getStore());
+        config.pending = null;
+        config.status = "committing";
+        await saveState(target);
+        host.assertCurrent(target);
+        config.journal.phase = "saved";
+        await syncInjection();
+        config.paused = true;
+        config.reason = "manual-operation";
+        // 同上：撤销这次采纳时会恢复自动化
+        markResumePoint();
+        await saveTerminalPhase(target, config.journal, "completed", "saved");
         return {
             range: draft.range,
             cumulativeSummary: getStore().cumulativeSummary,
@@ -525,6 +743,7 @@ export function createAutomationActions({
         finish,
         undo,
         acceptPending,
+        adoptDraft,
     };
 }
 
@@ -546,9 +765,13 @@ export function createAutomationService({
     let stage = "idle";
     let manualBusy = false;
     let lastTrigger = "";
+    let generationTimedOut = false;
     const state = () =>
         ensureAutomation(getStore(), host.identity()?.key || "");
     const notify = () => onChange();
+
+    const diskInSync = (remote, config, options) =>
+        inSyncWithDisk({ host, getStore }, remote, config, options);
 
     function cancel() {
         epoch++;
@@ -601,8 +824,18 @@ export function createAutomationService({
             notify();
             return;
         }
+
+        // 旧版楼层编号（从 1 开始）还没迁移就先不让总结，
+        // 否则新旧编号混在一份文本里，之后很难对回来。
+        if (detectLegacyFloors() === "legacy") {
+            config.paused = true;
+            config.reason = "legacy-floors";
+            notify();
+            return;
+        }
         const localEpoch = epoch;
         controller = new AbortController();
+        generationTimedOut = false;
         const signal = controller.signal;
         stage = "generating";
         config.status = "generating";
@@ -683,11 +916,24 @@ export function createAutomationService({
                         config.status = value;
                         notify();
                     },
+                    onTimeout: () => {
+                        generationTimedOut = true;
+                        try {
+                            controller?.abort();
+                        } catch {
+                            /* ignore */
+                        }
+                    },
                 });
             });
         } catch (error) {
             if (host.identity()?.key === target.key) {
-                const aborted = signal.aborted || error.name === "AbortError";
+                // 🚨 只有本服务自己主动取消才算“用户取消”；
+                // 接口超时 / 断流 / 上游拒绝一律当失败报出来
+                const aborted =
+                    error?.code === "timeout"
+                        ? false
+                        : signal.aborted && !generationTimedOut;
                 const unresolved =
                     config.journal &&
                     !["completed", "undone", "invalidated"].includes(
@@ -703,11 +949,14 @@ export function createAutomationService({
                     return;
                 }
                 config.paused = true;
-                config.reason = aborted
-                    ? "cancelled"
-                    : typeof error.code === "string"
-                      ? error.code
-                      : "generation-failed";
+                config.reason =
+                    error?.code === "timeout"
+                        ? "timeout"
+                        : aborted
+                          ? "cancelled"
+                          : typeof error.code === "string"
+                            ? error.code
+                            : "generation-failed";
                 config.status = "paused";
                 // 👇 小熊猫的通知代码！
                 if (!aborted) {
@@ -721,6 +970,11 @@ export function createAutomationService({
                         error.response?.statusText ||
                         error.error?.message ||
                         "请求失败，请检查 API 配置或网络";
+                    config.lastError = {
+                        code: String(errCode),
+                        message: String(errMsg),
+                        at: Date.now(),
+                    };
                     notifySummaryStatus("failed", {
                         reason: errMsg,
                         code: errCode,
@@ -772,9 +1026,14 @@ export function createAutomationService({
 
     function run() {
         if (active) return active;
-        active = execute().finally(() => {
-            active = null;
-        });
+        active = execute()
+            .catch((error) => {
+                // 任何没被内部接住的异常都不能变成静默失败
+                console.error("【Memoir】自动总结异常", error);
+            })
+            .finally(() => {
+                active = null;
+            });
         return active;
     }
 
@@ -839,7 +1098,10 @@ export function createAutomationService({
         dispose() {
             cancel();
         },
-        async manual(action, { invalidate = false, recovery = false } = {}) {
+        async manual(
+            action,
+            { invalidate = false, recovery = false, settingsOnly = false } = {},
+        ) {
             if (this.committing || manualBusy) throw automationError("busy");
             const target = host.identity();
             if (!target) throw automationError("chat-changed");
@@ -850,24 +1112,27 @@ export function createAutomationService({
                 host.assertCurrent(target);
                 const invoke = async () => {
                     const config = state();
-                    const remote = host.capable()
+                    let remote = host.capable()
                         ? await host.read(target)
                         : null;
                     host.assertCurrent(target);
-                    if (
-                        !recovery &&
-                        remote &&
-                        (!sameSummary(
-                            remote.store,
-                            summarySnapshot(getStore()),
-                        ) ||
-                            sourceSignature(remote.messages) !==
-                                sourceSignature(host.context().chat) ||
-                            remote.store.automation?.pending?.id !==
-                                config.pending?.id ||
-                            remote.store.automation?.journal?.taskId !==
-                                config.journal?.taskId)
-                    )
+                    const inSync = () =>
+                        diskInSync(remote, config, { settingsOnly });
+                    if (!recovery && remote && !inSync()) {
+                        // 盘上有别的页面正在跑的任务 / 待确认草稿 → 绝不"先落盘覆盖"，直接报冲突
+                        const theirs = activeJournalId(remote.store.automation);
+                        const theirPending = remote.store.automation?.pending?.id;
+                        if (
+                            (theirs && theirs !== activeJournalId(config)) ||
+                            (theirPending && theirPending !== config.pending?.id)
+                        )
+                            throw automationError("stale-tab");
+                        // 盘上落后于本页：先落盘再比一次。
+                        // 刚建分支、刚生成完、刚点完保存都会撞上这种情况。
+                        remote = await syncDiskThenRead(host, target, remote);
+                        host.assertCurrent(target);
+                    }
+                    if (!recovery && remote && !inSync())
                         throw automationError("stale-tab");
                     if (config.mode !== "manual") {
                         config.paused = true;
