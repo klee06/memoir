@@ -20,8 +20,9 @@ test("concurrent triggers share one active run, never recursively drain history"
     let calls = 0;
     const f = fixture(async ({ config }) => { calls++; config.pending = { id: "draft" }; });
     await Promise.all([f.service.run(), f.service.run()]);
+    // 非手动模式下 pending 会在下一次执行入口被强行清掉，所以第三次仍会进入 processRange
     await f.service.run();
-    assert.equal(calls, 1);
+    assert.equal(calls, 2);
 });
 test("cancel and chat switch invalidate in-flight work", async () => {
     let release;
@@ -33,10 +34,16 @@ test("cancel and chat switch invalidate in-flight work", async () => {
     f.switch(); release(); await running;
     assert.equal(committed, false);
 });
-test("paused and manual chats do not request generation", async () => {
+test("manual mode never requests generation; non-user pause is force-released", async () => {
     let calls = 0;
     const f = fixture(async () => { calls++; });
+    // 非 manual 且非 user-paused：进来先强行解除暂停，所以这里会跑一次
     f.config.paused = true; await f.service.run();
+    assert.equal(calls, 1);
+    // manual 模式：直接被入口拦住
     f.config.paused = false; f.config.mode = "manual"; await f.service.run();
-    assert.equal(calls, 0);
+    assert.equal(calls, 1);
+    // 用户亲手点的暂停：paused + reason 成对出现，必须拦住
+    f.config.mode = "draft"; f.config.reason = "user-paused"; f.config.paused = true; await f.service.run();
+    assert.equal(calls, 1);
 });

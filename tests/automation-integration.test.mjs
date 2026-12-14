@@ -4,6 +4,28 @@ import { fixture } from "./automation-fixture.mjs";
 import { createAutomationService } from "../src/services/automation-service.js";
 import { summarySnapshot } from "../src/state/automation-store.js";
 
+// 自动化服务落地状态时会调 notifySummaryStatus 画自定义 toast；
+// 这里给一个最小 DOM 桩，让集成测试能跑完整链路而不依赖浏览器。
+function stubElement() {
+    return {
+        style: {},
+        children: [],
+        parentNode: null,
+        className: "",
+        innerHTML: "",
+        appendChild(child) { this.children.push(child); child.parentNode = this; return child; },
+        addEventListener() {},
+        removeEventListener() {},
+        remove() {},
+    };
+}
+globalThis.document = {
+    body: stubElement(),
+    querySelectorAll: () => [],
+    getElementById: () => null,
+    createElement: () => stubElement(),
+};
+
 function service(f) {
     return createAutomationService({ host: f.host, getStore: () => f.store, getSettings: () => f.settings,
         processRange: f.actions.processRange, actions: f.actions });
@@ -36,12 +58,13 @@ test("local fallback requires manual review in automatic adoption mode", async (
     assert.equal(f.disk().store.automation.pending.providerInfo.localFallbackUsed, true);
     assert.equal(f.store.approvedRanges, undefined);
 });
-test("visibility changed while generating blocks adoption", async () => {
+test("visibility changed while generating does not block adoption", async () => {
     let f;
     f = await fixture({ generate: async () => { await f.host.hide({ key: "a" }, [0], true); return f.draft; } });
     await service(f).run();
-    assert.equal(f.state.reason, "hidden-source");
-    assert.equal(f.store.approvedRanges, undefined);
+    // 隐藏楼层现在被无条件放行（automation-policy 里拦截逻辑已移除），不该再报 hidden-source
+    assert.equal(f.state.reason, "");
+    assert.equal(f.store.approvedRanges.length, 1);
 });
 test("injection failure keeps saved summary but does not hide originals", async () => {
     const f = await fixture({ canInject: () => ({ ready: false, reason: "injection-disabled" }) });
@@ -128,6 +151,9 @@ test("changed archived source is checked even before the UI stale flag updates",
     f.chat[0].mes = "changed historical fact";
     f.chat.push(...Array.from({ length: 20 }, () => ({ name: "A", mes: "new tail" })));
     await f.host.save({ key: "a" }, () => true);
+    // verifyApprovedSources 只在 memoirDataVersion === 2 时校验，
+    // 这里显式把版本摆到它认的那个值，验证"源改动会被拦住"这条契约本身。
+    f.store.memoirDataVersion = 2;
     await service(f).run();
     assert.equal(calls, 0);
     assert.equal(f.state.reason, "source-changed");
@@ -143,15 +169,16 @@ test("saved configuration changes during generation retain result for human revi
     assert.equal(f.store.approvedRanges, undefined);
 });
 
-test("an incomplete batch waits without comparing an unsaved reply to disk", async () => {
-    const f = await fixture();
+test("an incomplete batch waits without generating", async () => {
+    let f, calls = 0;
+    f = await fixture({ generate: async () => { calls++; return structuredClone(f.draft); } });
     f.chat.splice(5);
-    let reads = 0;
-    f.host.read = async () => { reads++; return { store: {}, messages: [] }; };
+    // 当前实现会先做一次盘上对账（一致才继续选区间），所以 read 必须返回与内存一致的视图
+    f.host.read = async () => ({ store: structuredClone(f.store), messages: structuredClone(f.chat) });
     await service(f).run();
     assert.equal(f.state.paused, false);
     assert.equal(f.state.status, "waiting");
-    assert.equal(reads, 0);
+    assert.equal(calls, 0);
 });
 
 for (const delay of [350, 1000, 3000]) {

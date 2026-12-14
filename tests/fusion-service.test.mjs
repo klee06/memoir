@@ -6,15 +6,15 @@ import { appendSummaryToStore } from "../src/state/automation-store.js";
 
 // Exercise the production service with only its host/provider boundaries substituted.
 const source = (await readFile(new URL("../src/services/fusion-service.js", import.meta.url), "utf8"))
-    .replace(/import[\s\S]*?from "[^"]+";\n/g, "");
+    .replace(/import[\s\S]*?from "[^"]+";\r?\n/g, "");
 const storeSource = (await readFile(new URL("../src/state/chat-segment-store.js", import.meta.url), "utf8"))
-    .replace(/import[^\n]*\n/g, "");
+    .replace(/import[\s\S]*?from "[^"]+";\r?\n/g, "");
 let sequence = 0;
 async function fixture(bounds = [[0, 19], [20, 39], [40, 59]]) {
     const f = { messages: Array.from({ length: 70 }, (_, i) => ({ mes: `fact ${i}`, is_system: true })),
         key: "chat-a", calls: 0, writes: 0, text: "", ranges: [] };
     for (const [i, [startMes, endMes]] of bounds.entries()) {
-        const title = `【第${i + 1}次总结】(楼 ${startMes + 1}-${endMes + 1})`;
+        const title = `【第${i + 1}次总结】(楼 ${startMes}-${endMes})`;
         f.text += (i ? "\n\n" : "") + title + `\nEdited summary ${i}`;
         f.ranges.push({ id: `r${i}`, taskId: `task${i}`, title, startMes, endMes,
             sourceHash: await hashMessageRange(f.messages.slice(startMes, endMes + 1)), hashVersion: 2, changed: false });
@@ -32,10 +32,14 @@ const listApprovedRanges=()=>f.ranges;
 const saveCumulativeSummary=t=>{f.text=t;f.writes++};
 const overwriteApprovedRanges=r=>{f.ranges=r;f.writes++};
 const runSummaryProvider=async()=>{f.calls++;await f.duringProvider?.();return {archiveSummary:'Fused fixture'}};
-const EMPTY_RESPONSE_RECOVERY_PATCH_TEXT='';const getContentCompatibilityPatchText=()=>'';\n`;
+const EMPTY_RESPONSE_RECOVERY_PATCH_TEXT='';const getContentCompatibilityPatchText=()=>'';
+const EMPTY_OUTPUT_PATTERN=/empty|no message generated|content[_ -]?filter|filtered|moderation|safety|policy|blocked|refus/;
+const isEmptyOutputError=e=>{const t=[e?.code,e?.message,e].filter(Boolean).join(' ').toLowerCase();return EMPTY_OUTPUT_PATTERN.test(t)};
+function stripSummaryHeaderLines(body){const lines=String(body||'').replace(/\\r\\n/g,'\\n').split('\\n');let i=0;while(i<lines.length&&!lines[i].trim())i++;while(i<lines.length&&/^【\\s*(?:累计总结|融合总结|第\\s*-?\\d+\\s*次总结)\\s*】/.test(lines[i].trim()))i++;while(i<lines.length&&!lines[i].trim())i++;return lines.slice(i).join('\\n').trim()}\n`;
     f.service = await import(`data:text/javascript;base64,${Buffer.from(prelude + source).toString("base64")}`);
     const storePrelude = `const f=globalThis.__fusionFixture;const fixtureId=${sequence};
-const saveMetadataDebounced=()=>{};const ensureChatStore=()=>f.store;
+const saveMetadataDebounced=()=>{};const ensureChatStore=()=>f.store;const requestRecord=()=>{};
+const stripSummaryHeaderLines=body=>{const lines=String(body||'').replace(/\\r\\n/g,'\\n').split('\\n');let i=0;while(i<lines.length&&!lines[i].trim())i++;while(i<lines.length&&/^【\\s*(?:累计总结|融合总结|第\\s*-?\\d+\\s*次总结)\\s*】/.test(lines[i].trim()))i++;while(i<lines.length&&!lines[i].trim())i++;return lines.slice(i).join('\\n').trim()};
 const getCurrentChatKey=()=>f.key;const getChatMessages=()=>f.messages;const ensureAutomation=()=>({});\n`;
     f.storeApi = await import(`data:text/javascript;base64,${Buffer.from(storePrelude + storeSource).toString("base64")}`);
     return f;
@@ -73,7 +77,7 @@ test("invalid selection and edited headings fail before provider call", async ()
     for (const mode of ["out-of-range", "missing-header", "mismatched-floor"]) {
         const f = await fixture();
         if (mode === "missing-header") f.text = "Manual preface\n" + f.text;
-        if (mode === "mismatched-floor") f.text = f.text.replace("1-20", "1-21");
+        if (mode === "mismatched-floor") f.text = f.text.replace("0-19", "0-20");
         await assert.rejects(f.service.runFusionCompression(mode === "out-of-range" ? { startIndex: 9 } : {}), /fusion-invalid-range/);
         assert.equal(f.calls, 0); assert.equal(f.writes, 0);
     }

@@ -17,7 +17,8 @@ test("automatic admission rejects fallback, warning and known refusal text", () 
 test("custom requests keep captured credentials/model and cancellation is local", async () => {
     let code = await readFile(new URL("../src/services/providers/custom-provider.js", import.meta.url), "utf8");
     code = code.replace(/import .*getSettings.*\n/, "const getSettings = () => { throw new Error('must use snapshot'); };\n")
-        .replace(/import .*normalizeChatCompletionsUrl.*\n/, "const normalizeChatCompletionsUrl = x => x;\n");
+        .replace(/import .*normalizeChatCompletionsUrl.*\n/, "const normalizeChatCompletionsUrl = x => x;\n")
+        .replace(/import .*relayChatCompletion.*\n/, "const toRelayBase = x => x;const relayChatCompletion = () => { throw new Error('relay transport must not be used'); };\n");
     const module = await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
     const originalFetch = globalThis.fetch;
     const calls = [];
@@ -26,7 +27,7 @@ test("custom requests keep captured credentials/model and cancellation is local"
         return { ok: true, json: async () => ({ choices: [{ message: { content: "summary" } }] }) };
     };
     try {
-        const settings = { independentApiConfig: { apiUrl: "https://example.invalid", apiKey: "snapshot", model: "model-a" } };
+        const settings = { independentApiConfig: { apiUrl: "https://example.invalid", apiKey: "snapshot", model: "model-a", transport: "direct" } };
         const a = new AbortController(), b = new AbortController();
         await Promise.all([a, b].map(controller => module.runCustomSummaryProvider({ promptBundle: {}, maxTokens: 123 },
             { settings, signal: controller.signal })));

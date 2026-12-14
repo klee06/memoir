@@ -5,7 +5,7 @@ import { createReminderService } from "../src/services/reminder-service.js";
 import { summarySnapshot, sameSummary } from "../src/state/automation-store.js";
 
 const source = (await readFile(new URL("../src/ui/reminder-ui.js", import.meta.url), "utf8"))
-    .replace(/import[^\n]*\n/g, "");
+    .replace(/import[\s\S]*?from "[^"]+";\r?\n/g, "");
 let sequence = 0;
 const tick = () => new Promise(resolve => setTimeout(resolve, 25));
 

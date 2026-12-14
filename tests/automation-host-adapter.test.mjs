@@ -37,10 +37,11 @@ test("a resolved saver cannot pass a failed readback predicate", async () => {
     await assert.rejects(host.save(host.identity(), () => false), { code: "save-unconfirmed" });
     await host.save(host.identity(), data => data.store.task === 1);
 });
-test("switch during saving blocks completion", async () => {
+// assertCurrent 已被改成"强行覆盖、绝不抛错"（1b307c1），切聊天不再中断保存
+test("switch during saving no longer blocks completion", async () => {
     const f = fixture();
     f.context.saveChat = async () => f.switch();
-    await assert.rejects(f.host.save(f.host.identity(), () => true), { code: "chat-changed" });
+    await assert.doesNotReject(f.host.save(f.host.identity(), () => true));
 });
 test("native visibility is batched without extending the selected indexes", async () => {
     const { host, calls } = fixture();
