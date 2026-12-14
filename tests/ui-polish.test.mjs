@@ -20,8 +20,12 @@ test("内容过滤预览不再截断，完整内容走弹窗", () => {
     assert.ok(filterUi.includes("openPreviewDialog"), "缺少预览弹窗入口");
     assert.ok(filterUi.includes("cc-preview-overlay"), "缺少预览弹窗容器");
     assert.ok(
-        filterUi.includes("data-cc-preview-tab"),
-        "缺少原始/过滤后切换",
+        filterUi.includes("buildRemovedBox"),
+        "弹窗底部要列出被删掉的片段",
+    );
+    assert.ok(
+        !filterUi.includes("data-cc-preview-tab"),
+        "已改单视图，不再有原始/过滤后双 tab",
     );
     assert.ok(
         filterUi.includes('el("cc-scan-preview-box")?.addEventListener("click"'),
@@ -102,9 +106,14 @@ test("标签 chip 不会被长标签撑破，扫描结果区限高", () => {
 });
 
 test("API 模式标注推荐", () => {
-    assert.ok(zh["settings.providerModeShared"].includes("推荐"));
+    // 推荐落在「独立 API」：和聊天共用一个通道会互相抢模型
+    assert.ok(zh["settings.providerModeIndependent"].includes("推荐"));
+    assert.ok(!zh["settings.providerModeShared"].includes("推荐"));
     assert.ok(
-        en["settings.providerModeShared"].toLowerCase().includes("recommended"),
+        en["settings.providerModeIndependent"].toLowerCase().includes("recommended"),
+    );
+    assert.ok(
+        !en["settings.providerModeShared"].toLowerCase().includes("recommended"),
     );
 });
 

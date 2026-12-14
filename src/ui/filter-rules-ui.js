@@ -10,6 +10,7 @@ import { notify } from "../utils.js";
 import { getChatMessages } from "../core/context.js";
 import {
     applySummaryFilters,
+    collectRemovedSegments,
     formatTagRule,
     scanTagsFromText,
 } from "../services/summary-draft-service.js";
@@ -45,25 +46,37 @@ function writeRules(rules) {
     renderRules();
 }
 
+/** 读扫描层数：下拉优先，选到「自定义」才读右边的数字框 */
 function readScanCount() {
+    const preset = el("cc-scan-preset");
     const input = el("cc-scan-count");
-    const value = Number.parseInt(input?.value, 10);
+    const raw =
+        preset && preset.value === "custom"
+            ? input?.value
+            : preset?.value ?? input?.value;
+    const value = Number.parseInt(raw, 10);
     if (!Number.isFinite(value)) {
         return 1;
     }
     return Math.min(MAX_SCAN, Math.max(1, value));
 }
 
-function syncQuickPills() {
-    const current = String(readScanCount());
-    document
-        .querySelectorAll("#cc-scan-quick [data-scan-quick]")
-        .forEach((btn) => {
-            btn.setAttribute(
-                "aria-pressed",
-                String(btn.dataset.scanQuick === current),
-            );
-        });
+/** 下拉与自定义框互相同步：选 1/3/5 就藏框并写入，选自定义就亮框 */
+function syncScanPreset() {
+    const preset = el("cc-scan-preset");
+    const input = el("cc-scan-count");
+    if (!preset || !input) {
+        return;
+    }
+    const isCustom = preset.value === "custom";
+    input.hidden = !isCustom;
+    if (isCustom) {
+        if (!String(input.value || "").trim()) {
+            input.value = "1";
+        }
+    } else {
+        input.value = preset.value;
+    }
 }
 
 /** 从聊天末尾往前取最近 N 条 AI 楼层（跳过用户楼层和系统楼层） */
@@ -241,7 +254,10 @@ function openPreviewDialog() {
     if (!modal) {
         return;
     }
-    modal.querySelector("#cc-preview-overlay")?.remove();
+    // 每次打开都先清干净，避免旧弹窗残留把新的挡住
+    modal
+        .querySelectorAll("#cc-preview-overlay")
+        .forEach((node) => node.remove());
 
     const overlay = document.createElement("div");
     overlay.className = "cc-fs-overlay";
@@ -260,22 +276,12 @@ function openPreviewDialog() {
     actions.appendChild(close);
     header.append(title, actions);
 
-    const tabs = document.createElement("div");
-    tabs.className = "cc-preview-tabs";
-    const tabFiltered = document.createElement("button");
-    tabFiltered.type = "button";
-    tabFiltered.className = "cc-preview-tab is-active";
-    tabFiltered.dataset.ccPreviewTab = "filtered";
-    tabFiltered.textContent = t("workspace.previewTabFiltered");
-    const tabRaw = document.createElement("button");
-    tabRaw.type = "button";
-    tabRaw.className = "cc-preview-tab";
-    tabRaw.dataset.ccPreviewTab = "raw";
-    tabRaw.textContent = t("workspace.previewTabRaw");
-    tabs.append(tabFiltered, tabRaw);
-
     const body = document.createElement("div");
     body.className = "cc-preview-body";
+    body.classList.toggle("is-empty", !data.displayFiltered);
+    body.textContent = data.displayFiltered || t("workspace.previewEmpty");
+
+    const removedBox = buildRemovedBox(data);
 
     const foot = document.createElement("div");
     foot.className = "cc-preview-foot";
@@ -283,27 +289,91 @@ function openPreviewDialog() {
         ? t("workspace.previewFoot", { count: data.rules.length })
         : t("workspace.previewFootNoRules");
 
-    const paint = (mode) => {
-        const text = mode === "raw" ? data.displayRaw : data.displayFiltered;
-        body.classList.toggle("is-empty", !text);
-        body.textContent = text || t("workspace.previewEmpty");
-        body.scrollTop = 0;
-        tabFiltered.classList.toggle("is-active", mode !== "raw");
-        tabRaw.classList.toggle("is-active", mode === "raw");
-    };
-
-    tabs.addEventListener("click", (event) => {
-        const btn = event.target.closest("[data-cc-preview-tab]");
-        if (!btn) {
-            return;
-        }
-        paint(btn.dataset.ccPreviewTab);
-    });
     close.addEventListener("click", () => overlay.remove());
 
-    overlay.append(header, tabs, body, foot);
+    overlay.append(header, body);
+    if (removedBox) {
+        overlay.appendChild(removedBox);
+    }
+    overlay.appendChild(foot);
     modal.appendChild(overlay);
-    paint("filtered");
+    body.scrollTop = 0;
+}
+
+/** 底部「已删除」清单：列标签、字数，点开看片段开头，不做全文 diff */
+function buildRemovedBox(data) {
+    if (!data.rules.length) {
+        return null;
+    }
+    const removed = collectRemovedSegments(data.bodyRaw, data.rules);
+    if (!removed.length) {
+        return null;
+    }
+
+    const box = document.createElement("div");
+    box.className = "cc-preview-removed";
+
+    const totalChars = removed.reduce((sum, item) => sum + item.content.length, 0);
+    const head = document.createElement("button");
+    head.type = "button";
+    head.className = "cc-preview-removed-head";
+    const headLabel = document.createElement("span");
+    headLabel.textContent = t("workspace.previewRemovedHead", {
+        count: removed.length,
+        chars: formatNum(totalChars),
+    });
+    const chevron = document.createElement("i");
+    chevron.className = "fa-solid fa-chevron-down";
+    head.append(headLabel, chevron);
+
+    const list = document.createElement("div");
+    list.className = "cc-preview-removed-list";
+    list.hidden = true;
+
+    for (const item of removed) {
+        const row = document.createElement("div");
+        row.className = "cc-preview-removed-item";
+
+        const tag = document.createElement("code");
+        tag.textContent = item.tag;
+
+        const size = document.createElement("span");
+        size.className = "cc-preview-removed-size";
+        size.textContent = t("workspace.previewRemovedChars", {
+            chars: formatNum(item.content.length),
+        });
+
+        const toggle = document.createElement("button");
+        toggle.type = "button";
+        toggle.className = "cc-preview-removed-toggle";
+        toggle.textContent = t("workspace.previewRemovedShow");
+
+        const snippet = document.createElement("div");
+        snippet.className = "cc-preview-snippet";
+        snippet.hidden = true;
+        snippet.textContent =
+            item.content.length > 240
+                ? `${item.content.slice(0, 240)}…`
+                : item.content;
+
+        toggle.addEventListener("click", () => {
+            snippet.hidden = !snippet.hidden;
+            toggle.textContent = snippet.hidden
+                ? t("workspace.previewRemovedShow")
+                : t("workspace.previewRemovedHide");
+        });
+
+        row.append(tag, size, toggle, snippet);
+        list.appendChild(row);
+    }
+
+    head.addEventListener("click", () => {
+        list.hidden = !list.hidden;
+        head.classList.toggle("is-open", !list.hidden);
+    });
+
+    box.append(head, list);
+    return box;
 }
 
 function tagChip(tag, checked, kind) {
@@ -500,15 +570,34 @@ function updateScanImpact() {
     }
 }
 
+function setScanButtonState(collapsed) {
+    const btn = el("cc-scan-run");
+    if (btn) {
+        btn.textContent = collapsed
+            ? t("workspace.scanRun")
+            : t("workspace.scanCollapse");
+    }
+}
+
 function runScan() {
     const box = el("cc-scan-result");
     if (!box) {
         return;
     }
+
+    // 结果常常很长，已经展开时再点一次就收起来
+    if (!box.hidden) {
+        box.hidden = true;
+        box.textContent = "";
+        setScanButtonState(true);
+        return;
+    }
+
     const picked = collectAiMessages(readScanCount());
+    box.hidden = false;
     if (!picked.length) {
-        box.hidden = false;
         box.textContent = t("workspace.scanNoAi");
+        setScanButtonState(false);
         return;
     }
     const text = picked
@@ -516,6 +605,7 @@ function runScan() {
         .join("\n");
     lastScanText = text;
     renderScanResult(scanTagsFromText(text), picked.length);
+    setScanButtonState(false);
 }
 
 function importSelected() {
@@ -583,7 +673,7 @@ function toggleCheckAll(kind) {
 
 export function refreshFilterRules() {
     renderRules();
-    syncQuickPills();
+    syncScanPreset();
 }
 
 export function bindFilterRulesUi() {
@@ -591,19 +681,14 @@ export function bindFilterRulesUi() {
         return;
     }
 
-    el("cc-scan-quick")?.addEventListener("click", (event) => {
-        const btn = event.target.closest("[data-scan-quick]");
-        if (!btn) {
-            return;
+    el("cc-scan-preset")?.addEventListener("change", syncScanPreset);
+    el("cc-scan-preview")?.addEventListener("click", () => {
+        // 按钮直接开弹窗：只出摘要不开窗会让「再点一次」看起来失灵
+        previewScan();
+        if (el("cc-scan-preview-box")?.dataset.ready) {
+            openPreviewDialog();
         }
-        const input = el("cc-scan-count");
-        if (input) {
-            input.value = btn.dataset.scanQuick;
-        }
-        syncQuickPills();
     });
-    el("cc-scan-count")?.addEventListener("input", syncQuickPills);
-    el("cc-scan-preview")?.addEventListener("click", previewScan);
     el("cc-scan-preview-box")?.addEventListener("click", () => {
         if (el("cc-scan-preview-box")?.dataset.ready) {
             openPreviewDialog();

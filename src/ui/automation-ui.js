@@ -319,17 +319,49 @@ export function refreshAutomationUi(force = false) {
     }
     renderNextLine(config, messages, ranges);
 
-    // 进度条：已总结楼层占比，纯展示
+    // 进度条：显示「这一批里攒到几楼」，比按 240 楼总量算出来的细线直观
     const totalFloors = messages.length;
     const doneFloors = (getSummarizedRanges() || []).reduce(
         (sum, range) => sum + Math.max(0, range.end - range.start + 1),
         0,
     );
+    const note = byId("progress-note");
+    if (note) {
+        note.textContent = t("automation.progressNote", {
+            done: doneFloors,
+            total: totalFloors,
+        });
+    }
     const bar = byId("progress");
     if (bar) {
-        bar.style.width = totalFloors
-            ? `${Math.min(100, Math.round((doneFloors / totalFloors) * 100))}%`
-            : "0%";
+        let percent = 0;
+        try {
+            const manual = config.mode === "manual";
+            const size = manual
+                ? Number(getSettings().defaultRangeSize) || 20
+                : Number(config.batchSize);
+            const predicted = predictNextRange(messages, ranges, {
+                batchSize: size,
+                keepRecent: manual ? 1 : Number(config.keepRecent),
+                skipZeroFloor: !!config.skipZeroFloor,
+            });
+            if (predicted.state === "ready" || predicted.state === "complete") {
+                percent = 100;
+            } else if (predicted.state === "waiting") {
+                const span = Math.max(
+                    1,
+                    predicted.endFloor - predicted.startFloor + 1,
+                );
+                const missing = Math.max(0, Number(predicted.missing) || 0);
+                percent = Math.min(
+                    100,
+                    Math.max(0, Math.round(((span - missing) / span) * 100)),
+                );
+            }
+        } catch {
+            percent = 0;
+        }
+        bar.style.width = `${percent}%`;
     }
     const reason = byId("reason");
     const lastError = config.lastError;

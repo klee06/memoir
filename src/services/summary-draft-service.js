@@ -649,3 +649,84 @@ function removePairedBlocks(text, startToken, endToken, truncateIfUnclosed = fal
 
     return result;
 }
+
+/**
+ * 只读：列出会被删掉的片段，给预览弹窗的「已删除」用。
+ * 只服务于展示，不参与生成；位置基于原始文本，重叠区间会合并。
+ */
+export function collectRemovedSegments(text, rules) {
+    const source = String(text || "");
+    if (!source) {
+        return [];
+    }
+    const lower = source.toLowerCase();
+    const found = [];
+
+    for (const rule of Array.isArray(rules) ? rules : []) {
+        for (const pair of resolveRuleToPairs(rule)) {
+            if (!pair.start || !pair.end) {
+                continue;
+            }
+            const ignoreCase =
+                pair.start.startsWith("<") || pair.end.startsWith("</");
+            const startNeedle = ignoreCase ? pair.start.toLowerCase() : pair.start;
+            const endNeedle = ignoreCase ? pair.end.toLowerCase() : pair.end;
+            const haystack = ignoreCase ? lower : source;
+            let cursor = 0;
+
+            while (cursor < source.length) {
+                const start = haystack.indexOf(startNeedle, cursor);
+                if (start === -1) {
+                    break;
+                }
+                const end = haystack.indexOf(endNeedle, start + startNeedle.length);
+                if (end === -1) {
+                    if (pair.truncate) {
+                        found.push({
+                            tag: removedLabel(pair),
+                            start,
+                            end: source.length,
+                            content: source.slice(start),
+                        });
+                    }
+                    break;
+                }
+                const stop = end + endNeedle.length;
+                found.push({
+                    tag: removedLabel(pair),
+                    start,
+                    end: stop,
+                    content: source.slice(start, stop),
+                });
+                cursor = stop;
+            }
+        }
+    }
+
+    found.sort((a, b) => a.start - b.start);
+    const merged = [];
+    for (const item of found) {
+        const last = merged[merged.length - 1];
+        if (last && item.start < last.end) {
+            if (item.end > last.end) {
+                last.end = item.end;
+                last.content = source.slice(last.start, last.end);
+            }
+            continue;
+        }
+        merged.push({ ...item });
+    }
+    return merged;
+}
+
+function removedLabel(pair) {
+    const start = String(pair.start || "");
+    if (start.startsWith("<!--")) {
+        return "<!-- -->";
+    }
+    const name = start
+        .replace(/^</, "")
+        .replace(/[\s>]/g, "")
+        .trim();
+    return name ? `<${name}>` : start;
+}

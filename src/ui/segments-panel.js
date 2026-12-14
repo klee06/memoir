@@ -950,6 +950,9 @@ function highlightSegment(textarea, from, to) {
         top - Math.min(textarea.clientHeight / 3, 120),
     );
 
+    // 手机端只读 textarea 的原生选区常常不显色，额外叠一条金框让人看得见跳到哪了
+    paintSegMarker(textarea, from, to);
+
     const restore = () => {
         textarea.readOnly = false;
         document.removeEventListener("pointerdown", onOutside, true);
@@ -968,6 +971,79 @@ function highlightSegment(textarea, from, to) {
     unlockEditor = restore;
     document.addEventListener("pointerdown", onOutside, true);
     textarea.addEventListener("keydown", restore);
+}
+
+let segMarkerTimer = null;
+
+function clearSegMarker(wrap) {
+    if (segMarkerTimer) {
+        clearTimeout(segMarkerTimer);
+        segMarkerTimer = null;
+    }
+    wrap?.querySelectorAll(".cc-seg-marker").forEach((node) => node.remove());
+}
+
+/** 在 textarea 上盖一条金色标记，1.8 秒后自己淡出；一滚动就撤掉，免得错位 */
+function paintSegMarker(textarea, from, to) {
+    const wrap = textarea.closest(".cc-ta-wrap");
+    if (!wrap) {
+        return;
+    }
+    clearSegMarker(wrap);
+
+    const cs = getComputedStyle(textarea);
+    const lineHeight = parseFloat(cs.lineHeight) || 20;
+    const padLeft = parseFloat(cs.paddingLeft) || 0;
+    const padRight = parseFloat(cs.paddingRight) || 0;
+
+    let topFrom = null;
+    let topTo = null;
+    try {
+        topFrom = measureCaretTop(textarea, from);
+        topTo = measureCaretTop(textarea, to);
+    } catch {
+        topFrom = null;
+        topTo = null;
+    }
+    if (topFrom === null || !Number.isFinite(topFrom)) {
+        return;
+    }
+    if (topTo === null || !Number.isFinite(topTo) || topTo < topFrom) {
+        topTo = topFrom + lineHeight;
+    }
+
+    const baseTop = textarea.offsetTop;
+    const viewTop = baseTop + topFrom - textarea.scrollTop;
+    const viewBottom = baseTop + topTo - textarea.scrollTop;
+    const minTop = baseTop;
+    const maxBottom = baseTop + textarea.clientHeight;
+
+    const boxTop = Math.max(minTop, viewTop);
+    const boxBottom = Math.min(maxBottom, Math.max(viewBottom, viewTop + lineHeight));
+    const boxHeight = boxBottom - boxTop;
+    if (!(boxHeight > 4)) {
+        return;
+    }
+
+    const marker = document.createElement("div");
+    marker.className = "cc-seg-marker";
+    marker.style.top = `${boxTop}px`;
+    marker.style.height = `${boxHeight}px`;
+    marker.style.left = `${textarea.offsetLeft + padLeft - 2}px`;
+    marker.style.width = `${Math.max(24, textarea.clientWidth - padLeft - padRight + 4)}px`;
+    wrap.appendChild(marker);
+
+    segMarkerTimer = setTimeout(() => {
+        marker.classList.add("is-out");
+        setTimeout(() => marker.remove(), 420);
+        segMarkerTimer = null;
+    }, 1800);
+
+    const drop = () => {
+        textarea.removeEventListener("scroll", drop);
+        clearSegMarker(wrap);
+    };
+    textarea.addEventListener("scroll", drop);
 }
 
 async function deleteSelectedSegment(root, index, rerenderChips) {
