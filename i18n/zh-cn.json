@@ -269,6 +269,7 @@
   "dup.groupLabel": "第 {index} 组",
   "dup.resolved": "已定",
   "dup.currentKeep": "当前保留",
+  "dup.sideFloors": "楼 {range}",
   "dup.edit": "编辑",
   "dup.saveEdit": "保存修改",
   "dup.editHint": "点这里直接改这段",

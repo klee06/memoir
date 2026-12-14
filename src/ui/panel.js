@@ -1502,7 +1502,8 @@ const CSS = `
 .cc-dup-done{margin-left:auto;font-weight:700;color:var(--cc-accent)}
 .cc-dup-cols{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:start}
 .cc-dup-col{display:flex;flex-direction:column;gap:6px;min-width:0;border:1px solid color-mix(in srgb,var(--cc-border) 30%,transparent);border-radius:10px;padding:8px;background:color-mix(in srgb,var(--cc-surface) 30%,transparent)}
-.cc-dup-col-head{display:flex;align-items:center;gap:6px;font-size:.76em;color:var(--cc-dim)}
+.cc-dup-col-head{display:flex;align-items:center;gap:6px;font-size:.76em;color:var(--cc-dim);white-space:nowrap}
+.cc-dup-col-head>span{overflow:hidden;text-overflow:ellipsis}
 .cc-dup-text{margin:0;max-height:200px;overflow:auto;font-size:.8em;line-height:1.6;white-space:pre-wrap;word-break:break-word;color:var(--cc-text);cursor:text;border:1px dashed transparent;border-radius:8px;padding:4px 6px;transition:border-color .15s ease,background .15s ease}
 .cc-dup-text:hover{border-color:color-mix(in srgb,var(--cc-accent) 40%,transparent);background:color-mix(in srgb,var(--cc-accent-soft) 18%,transparent)}
 .cc-dup-text ins{background:color-mix(in srgb,#3fa45b 26%,transparent);text-decoration:none;border-radius:3px}

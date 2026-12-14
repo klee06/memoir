@@ -269,6 +269,7 @@
   "dup.groupLabel": "Group {index}",
   "dup.resolved": "decided",
   "dup.currentKeep": "Kept",
+  "dup.sideFloors": "Floors {range}",
   "dup.edit": "Edit",
   "dup.saveEdit": "Save",
   "dup.editHint": "Click here to edit this passage",

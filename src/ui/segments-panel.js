@@ -796,6 +796,11 @@ function bindUndoRedo(root) {
         refreshInjectionDepthControl();
         refreshStatusPanel();
         refreshSegmentsPanel(true);
+        // 重绘会换掉整棵子树，闭包里的 root 已经脱链了：
+        // 拿最新节点再对一次按钮，免得撤完"恢复"还是灰的。
+        updateHistoryButtons(
+            document.getElementById("cc-segment-list") || root,
+        );
 
         const label = result.label || "";
         const count = Number(result.segments);

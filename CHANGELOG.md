@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.12.8] - 2026-12-14
+
+### Changed
+
+- 「处理重叠区间」的两侧各自标出自己的楼层。组头仍是合并范围（`(楼 0-17)`），但 A / B 两栏分别是 `A · 楼 0-11 · 当前保留`、`B · 楼 0-17`——重叠组两段区间本来就不一样，不标出来根本分不清「保留这段」留的是哪几楼。窄屏上下堆叠时列头不换行，超长省略。
+
+### Fixed
+
+- 撤销 / 重做成功后，用最新 DOM 节点重算一次按钮可用性。这两步会整块重绘总结区，重绘后闭包里的 `root` 已经脱链，之前完全依赖重绘间接触发，一旦重绘被守卫跳过，「恢复」就会停在灰的状态。
+
 ## [2.12.7] - 2026-12-14
 
 ### Fixed

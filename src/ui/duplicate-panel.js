@@ -310,9 +310,17 @@ function renderColumn(group, side, entry, segments, editing) {
            </div>`
         : `<div class="cc-dup-text" data-act="edit" data-side="${side}" title="${esc(t("dup.editHint"))}">${bodyHtml}</div>`;
 
+    // 两侧区间不一定一样（重叠组尤其如此），不标出来根本分不清"保留这段"留的是哪几楼
+    const floorRange = entry?.range
+        ? `${Number(entry.range.startMes)}-${Number(entry.range.endMes)}`
+        : "";
+    const nameText = `${side === "left" ? "A" : "B"}${
+        floorRange ? ` · ${t("dup.sideFloors", { range: floorRange })}` : ""
+    }${isWinner ? ` · ${t("dup.currentKeep")}` : ""}`;
+
     return `<div class="cc-dup-col${isWinner ? " is-winner" : ""}" data-side="${side}">
         <div class="cc-dup-col-head">
-            <span>${side === "left" ? "A" : "B"}${isWinner ? ` · ${esc(t("dup.currentKeep"))}` : ""}</span>
+            <span>${esc(nameText)}</span>
         </div>
         ${inner}
         <div class="cc-dup-col-foot">
