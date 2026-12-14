@@ -20,6 +20,8 @@ const MAX_SCAN = 50;
 const SEARCH_THRESHOLD = 15;
 
 let lastScanText = "";
+// 上一次的扫描结果：标签只看预设，收起再展开没必要重扫
+let lastScan = null;
 
 function el(id) {
     return document.getElementById(id);
@@ -61,22 +63,50 @@ function readScanCount() {
     return Math.min(MAX_SCAN, Math.max(1, value));
 }
 
-/** 下拉与自定义框互相同步：选 1/3/5 就藏框并写入，选自定义就亮框 */
-function syncScanPreset() {
+/** 下拉与自定义框互相同步：选 1/3/5 就藏框并写入，选自定义就原地变成输入框 */
+let lastPresetValue = "1";
+
+function syncScanPreset(options = {}) {
     const preset = el("cc-scan-preset");
     const input = el("cc-scan-count");
+    const custom = el("cc-scan-custom");
     if (!preset || !input) {
         return;
     }
     const isCustom = preset.value === "custom";
+    preset.hidden = isCustom;
     input.hidden = !isCustom;
+    if (custom) {
+        custom.hidden = !isCustom;
+    }
+
     if (isCustom) {
         if (!String(input.value || "").trim()) {
             input.value = "1";
         }
+        if (options.focus) {
+            try {
+                input.focus({ preventScroll: true });
+            } catch {
+                input.focus();
+            }
+            input.select?.();
+        }
     } else {
+        lastPresetValue = preset.value;
         input.value = preset.value;
     }
+}
+
+/** 层数一改，结果和缓存一起作废：不然改成 5 层还给你 1 层的结果 */
+function dropScanResult() {
+    lastScan = null;
+    const box = el("cc-scan-result");
+    if (box && !box.hidden) {
+        box.hidden = true;
+        box.textContent = "";
+    }
+    setScanButtonState(true);
 }
 
 /** 从聊天末尾往前取最近 N 条 AI 楼层（跳过用户楼层和系统楼层） */
@@ -376,6 +406,26 @@ function buildRemovedBox(data) {
     return box;
 }
 
+/**
+ * 按显示宽度截断：汉字算 2、其余算 1。
+ * budget=10 就是「5 个汉字」或「10 个字符」，两边都不憋屈。
+ */
+function clipTag(text, budget = 10) {
+    const raw = String(text || "");
+    let used = 0;
+    let out = "";
+    for (const ch of raw) {
+        const wide = /[\u2e80-\u9fff\uff00-\uffef\u3000-\u303f]/.test(ch);
+        const width = wide ? 2 : 1;
+        if (used + width > budget) {
+            return { short: out, clipped: true };
+        }
+        used += width;
+        out += ch;
+    }
+    return { short: out, clipped: false };
+}
+
 function tagChip(tag, checked, kind) {
     const label = document.createElement("label");
     label.className = `cc-tag is-${kind}`;
@@ -403,13 +453,50 @@ function tagChip(tag, checked, kind) {
     }
 
     const code = document.createElement("code");
-    code.textContent = `<${tag.tag}>`;
+    if (kind === "comment") {
+        const head = String(tag.head || "");
+        if (!head) {
+            code.textContent = "<!-- -->";
+        } else {
+            const { short, clipped } = clipTag(head, 10);
+            code.appendChild(document.createTextNode("<!--"));
+            code.appendChild(document.createTextNode(short));
+            if (clipped) {
+                // 省略号单独做成按钮：点开看完整块首，再点收起
+                const more = document.createElement("button");
+                more.type = "button";
+                more.className = "cc-tag-more";
+                more.textContent = "⋯";
+                more.setAttribute("aria-expanded", "false");
+                more.setAttribute("aria-label", t("workspace.scanTagMore"));
+                more.addEventListener("click", (event) => {
+                    // 点在 label 里，不拦住就会顺手把勾选切了
+                    event.preventDefault();
+                    event.stopPropagation();
+                    const open = label.classList.toggle("is-open");
+                    more.setAttribute("aria-expanded", String(open));
+                });
+                code.appendChild(more);
+            }
+            code.appendChild(document.createTextNode("-->"));
+        }
+    } else {
+        code.textContent = `<${tag.tag}>`;
+    }
 
     const count = document.createElement("span");
     count.className = "cc-tag-count";
     count.textContent = `×${tag.count}`;
 
     label.append(input, code, count);
+
+    if (kind === "comment") {
+        const full = document.createElement("div");
+        full.className = "cc-tag-full";
+        const sample = String(tag.sample || tag.head || "").trim();
+        full.textContent = sample ? `<!--${sample}-->` : tag.tag;
+        label.appendChild(full);
+    }
 
     if (risky) {
         const percent = document.createElement("span");
@@ -454,13 +541,25 @@ function groupBlock(title, items, checked, kind, options = {}) {
     return group;
 }
 
-function renderScanResult(tags, floorCount) {
+function renderScanResult(tags) {
     const box = el("cc-scan-result");
     if (!box) {
         return;
     }
     box.textContent = "";
     box.hidden = false;
+
+    // 顶部只留一个重新扫描入口：读了几层在上面控件里已经写着，不重复
+    const meta = document.createElement("div");
+    meta.className = "cc-scan-meta";
+    const refresh = document.createElement("button");
+    refresh.type = "button";
+    refresh.className = "cc-scan-refresh";
+    refresh.id = "cc-scan-refresh";
+    refresh.textContent = t("workspace.scanRefresh");
+    refresh.addEventListener("click", () => runScan(true));
+    meta.appendChild(refresh);
+    box.appendChild(meta);
 
     if (!tags.length) {
         const empty = document.createElement("div");
@@ -470,15 +569,23 @@ function renderScanResult(tags, floorCount) {
         return;
     }
 
-    const hint = document.createElement("div");
-    hint.className = "cc-hint";
-    hint.textContent = t("workspace.scanBasedOn", { count: floorCount });
-    box.appendChild(hint);
-
+    const comments = tags.filter((item) => item.kind === "comment");
     const suggest = tags.filter((item) => item.kind === "suggest");
     const others = tags.filter((item) => item.kind === "other");
     const layouts = tags.filter((item) => item.kind === "layout");
 
+    // 注释块默认一个都不勾：状态/时间那类提示留下来对总结有用
+    if (comments.length) {
+        box.appendChild(
+            groupBlock(
+                t("workspace.scanComments"),
+                comments,
+                false,
+                "comment",
+                { showCheckAll: true },
+            ),
+        );
+    }
     if (suggest.length) {
         box.appendChild(
             groupBlock(
@@ -579,23 +686,34 @@ function setScanButtonState(collapsed) {
     }
 }
 
-function runScan() {
+function runScan(force = false) {
     const box = el("cc-scan-result");
     if (!box) {
         return;
     }
 
-    // 结果常常很长，已经展开时再点一次就收起来
-    if (!box.hidden) {
+    // 结果常常很长，已经展开时再点就收起来；强制刷新不算 toggle
+    if (!box.hidden && !force) {
         box.hidden = true;
         box.textContent = "";
         setScanButtonState(true);
         return;
     }
 
+    // 标签只看预设，跟读了几层没关系，缓存命中就别白扫一遍
+    if (!force && lastScan) {
+        lastScanText = lastScan.text;
+        box.hidden = false;
+        renderScanResult(lastScan.tags);
+        setScanButtonState(false);
+        return;
+    }
+
     const picked = collectAiMessages(readScanCount());
     box.hidden = false;
     if (!picked.length) {
+        lastScan = null;
+        lastScanText = "";
         box.textContent = t("workspace.scanNoAi");
         setScanButtonState(false);
         return;
@@ -604,7 +722,9 @@ function runScan() {
         .map(({ message }) => String(message.mes || ""))
         .join("\n");
     lastScanText = text;
-    renderScanResult(scanTagsFromText(text), picked.length);
+    const tags = scanTagsFromText(text);
+    lastScan = { text, tags };
+    renderScanResult(tags);
     setScanButtonState(false);
 }
 
@@ -681,7 +801,22 @@ export function bindFilterRulesUi() {
         return;
     }
 
-    el("cc-scan-preset")?.addEventListener("change", syncScanPreset);
+    el("cc-scan-preset")?.addEventListener("change", () => {
+        syncScanPreset({ focus: true });
+        dropScanResult();
+    });
+    el("cc-scan-back")?.addEventListener("click", () => {
+        const preset = el("cc-scan-preset");
+        if (!preset) {
+            return;
+        }
+        preset.value = lastPresetValue;
+        syncScanPreset();
+        dropScanResult();
+    });
+    el("cc-scan-count")?.addEventListener("change", () => {
+        dropScanResult();
+    });
     el("cc-scan-preview")?.addEventListener("click", () => {
         // 按钮直接开弹窗：只出摘要不开窗会让「再点一次」看起来失灵
         previewScan();

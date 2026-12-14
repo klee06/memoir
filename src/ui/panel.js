@@ -228,8 +228,8 @@ function workspacePage() {
             <div class="cc-dash-title"><strong>${t("automation.workbenchTitle")}</strong><span id="cc-automation-state" class="cc-dash-badge"></span></div>
             <span id="cc-automation-chip" class="cc-dash-chip"></span>
         </div>
-        <div id="cc-automation-next" class="cc-dash-next"></div>
-        <div class="cc-dash-meter"><div class="cc-dash-bar"><i id="cc-automation-progress"></i></div><span id="cc-automation-progress-note" class="cc-dash-meter-note"></span></div>
+        <div class="cc-dash-next-row"><div id="cc-automation-next" class="cc-dash-next"></div><span id="cc-automation-progress-note" class="cc-dash-total"></span></div>
+        <div class="cc-dash-meter"><div class="cc-dash-bar"><i id="cc-automation-progress"></i></div></div>
         <div id="cc-automation-reason" class="cc-hint"></div>
         <div class="cc-actions"><button id="cc-automation-pause" class="cc-btn">${t("automation.pause")}</button><button id="cc-automation-resume" class="cc-btn">${t("automation.resume")}</button><button id="cc-automation-recover" class="cc-btn">${t("automation.recover")}</button><button id="cc-automation-undo" class="cc-btn">${t("automation.undo")}</button></div>
     </div>
@@ -258,7 +258,10 @@ function workspacePage() {
                             <option value="5">5</option>
                             <option value="custom">${t("workspace.scanCustom")}</option>
                         </select>
-                        <input id="cc-scan-count" class="cc-input cc-scan-count" type="number" min="1" max="50" step="1" value="1" hidden aria-label="${t("workspace.scanRange")}">
+                        <span class="cc-scan-custom" id="cc-scan-custom" hidden>
+                            <input id="cc-scan-count" class="cc-input cc-scan-count" type="number" min="1" max="50" step="1" value="1" aria-label="${t("workspace.scanRange")}">
+                            <button type="button" id="cc-scan-back" class="cc-scan-back" aria-label="${t("workspace.scanBack")}"><i class="fa-solid fa-chevron-down"></i></button>
+                        </span>
                         <span>${t("workspace.scanRangeSuffix")}</span>
                     </div>
                     <div class="cc-scan-actions"><button id="cc-scan-preview" class="cc-btn cc-btn-sm" type="button">${t("workspace.scanPreview")}</button><button id="cc-scan-run" class="cc-btn cc-btn-sm" type="button">${t("workspace.scanRun")}</button></div>
@@ -1258,11 +1261,18 @@ const CSS = `
 .cc-filter-head-right{display:inline-flex;align-items:center;gap:8px;flex-shrink:0}
 .cc-scan{margin-top:10px;padding:10px;border-radius:12px;border:1px dashed color-mix(in srgb,var(--cc-border) 55%,transparent);background:color-mix(in srgb,var(--cc-field) 35%,transparent)}
 .cc-scan-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.cc-scan-range{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:6px;font-size:.84em;color:var(--cc-dim);font-weight:600}
+.cc-scan-range{flex:1 1 auto;min-width:0;display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:.84em;color:var(--cc-dim);font-weight:600}
 .cc-scan-range>span{white-space:nowrap;flex:0 0 auto}
-.cc-scan-preset{width:auto!important;min-width:62px;flex:0 0 auto;min-height:36px!important;padding:0 6px!important;font-size:12.5px!important}
-.cc-scan-count{width:56px!important;flex:0 0 auto;padding:0 2px!important;text-align:center;min-height:36px!important;font-size:12.5px!important}
+.cc-scan-preset{width:auto!important;min-width:58px;flex:0 0 auto;min-height:36px!important;padding:0 4px!important;font-size:12.5px!important}
+.cc-scan-custom{display:inline-flex;align-items:center;flex:0 0 auto;min-height:36px;border:1px solid color-mix(in srgb,var(--cc-border) 60%,transparent);border-radius:12px;background:var(--cc-field);overflow:hidden}
+.cc-scan-custom[hidden]{display:none!important}
+.cc-scan-custom .cc-scan-count{width:44px!important;min-height:34px!important;border:none!important;border-radius:0!important;background:transparent!important;padding:0 0 0 6px!important;text-align:center;font-size:12.5px!important}
+.cc-scan-back{flex:0 0 auto;width:24px;height:34px;border:none;background:transparent;color:var(--cc-dim);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;font-size:10px;padding:0}
+.cc-scan-back:hover{color:var(--cc-accent)}
 .cc-scan-actions{display:flex;gap:6px;margin-left:auto;flex:0 0 auto}
+.cc-scan-meta{display:flex;align-items:center;justify-content:flex-end;margin:-2px 0 0}
+.cc-scan-refresh{border:none;background:transparent;color:var(--cc-dim);font:inherit;font-size:.78em;font-weight:600;cursor:pointer;padding:4px 2px;transition:color .15s}
+.cc-scan-refresh:hover{color:var(--cc-accent)}
 .cc-pill{min-height:34px;min-width:38px;padding:0 12px;border-radius:999px;border:1px solid color-mix(in srgb,var(--cc-border) 55%,transparent);background:transparent;color:var(--cc-dim);font-size:12px;font-weight:700;cursor:pointer;transition:all .15s}
 .cc-pill[aria-pressed="true"]{border-color:var(--cc-accent);background:color-mix(in srgb,var(--cc-accent) 16%,transparent);color:var(--cc-accent)}
 .cc-scan-preview{margin-top:10px;padding:10px 12px;border-radius:10px;border:1px solid transparent;background:var(--cc-field);font-size:.8em;line-height:1.5;color:var(--cc-text);cursor:pointer;display:flex;align-items:center;gap:8px;flex-wrap:wrap;transition:border-color .15s}
@@ -1272,9 +1282,14 @@ const CSS = `
 .cc-scan-group{margin-top:10px}
 .cc-scan-group-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:.8em;color:var(--cc-dim);font-weight:600}
 .cc-scan-list{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;max-height:170px;overflow-y:auto;padding-right:2px}
-.cc-tag{display:inline-flex;align-items:center;gap:6px;min-height:32px;max-width:100%;padding:0 10px;border-radius:9px;border:1px solid color-mix(in srgb,var(--cc-border) 50%,transparent);background:color-mix(in srgb,var(--cc-field) 70%,transparent);font-size:12px;cursor:pointer;user-select:none}
+.cc-tag{display:inline-flex;align-items:center;flex-wrap:wrap;row-gap:4px;gap:6px;min-height:32px;max-width:100%;padding:0 10px;border-radius:9px;border:1px solid color-mix(in srgb,var(--cc-border) 50%,transparent);background:color-mix(in srgb,var(--cc-field) 70%,transparent);font-size:12px;cursor:pointer;user-select:none}
 .cc-tag input{margin:0;flex:0 0 auto;accent-color:var(--cc-accent)}
-.cc-tag code{min-width:0;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:"SFMono-Regular","Menlo","Consolas",monospace;font-size:11.5px;background:transparent;color:inherit;padding:0;border:none}
+.cc-tag code{display:inline-flex;align-items:center;min-width:0;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:"SFMono-Regular","Menlo","Consolas",monospace;font-size:11.5px;background:transparent;color:inherit;padding:0;border:none}
+.cc-tag-more{border:none;background:transparent;color:var(--cc-accent);font:inherit;font-size:12px;line-height:1;padding:0 2px;cursor:pointer}
+.cc-tag-more:hover{text-decoration:underline}
+.cc-tag-full{display:none;flex:1 1 100%;margin-top:2px;padding:6px 8px;border-radius:8px;background:color-mix(in srgb,var(--cc-field) 80%,transparent);font-family:"SFMono-Regular","Menlo","Consolas",monospace;font-size:11.5px;line-height:1.6;color:var(--cc-dim);white-space:pre-wrap;word-break:break-word;max-height:96px;overflow:auto}
+.cc-tag.is-open .cc-tag-full{display:block}
+.cc-tag.is-comment{border-style:dotted}
 .cc-tag-count{color:var(--cc-dim);font-size:11px}
 .cc-tag.is-suggest{border-color:color-mix(in srgb,var(--cc-accent) 40%,var(--cc-border))}
 .cc-tag.is-layout{border-style:dashed;opacity:.8}
@@ -1336,11 +1351,16 @@ const CSS = `
 .cc-dash-range{font-weight:700;font-variant-numeric:tabular-nums;color:var(--cc-accent)}
 .cc-dash-note{color:var(--cc-dim)}
 .cc-dash-note.is-warn{color:#c9973f}
-.cc-dash-meter{display:flex;align-items:center;gap:8px}
+.cc-dash-next-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px}
+.cc-dash-total{font-size:.74em;color:var(--cc-dim);font-variant-numeric:tabular-nums;white-space:nowrap}
+.cc-dash-meter{display:flex;align-items:center;margin-top:8px}
 .cc-dash-meter .cc-dash-bar{flex:1 1 auto;min-width:0}
-.cc-dash-meter-note{flex:0 0 auto;font-size:.74em;color:var(--cc-dim);font-variant-numeric:tabular-nums;white-space:nowrap}
 .cc-dash-bar{height:4px;border-radius:999px;background:color-mix(in srgb,var(--cc-border) 45%,transparent);overflow:hidden}
-.cc-dash-bar>i{display:block;height:100%;width:0;border-radius:999px;background:var(--cc-accent);transition:width .35s ease}
+.cc-dash-bar>i{display:block;position:relative;height:100%;width:0;border-radius:999px;background:var(--cc-accent);transition:width .35s ease,background .25s ease,box-shadow .25s ease}
+.cc-dash-bar>i[data-state="waiting"]{background:color-mix(in srgb,var(--cc-accent) 70%,transparent)}
+.cc-dash-bar>i[data-state="ready"]{background:var(--cc-accent);box-shadow:0 0 8px color-mix(in srgb,var(--cc-accent) 45%,transparent)}
+.cc-dash-bar>i[data-state="ready"]::after{content:"";position:absolute;right:0;top:0;bottom:0;width:2px;border-radius:999px;background:color-mix(in srgb,#fff 82%,var(--cc-accent))}
+.cc-dash-bar>i[data-state="complete"]{background:color-mix(in srgb,var(--cc-border) 95%,transparent);box-shadow:none}
 .cc-dash .cc-actions{margin-top:2px}
 .cc-dash #cc-automation-reason{margin-top:0}
 .cc-status-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin-bottom:12px}

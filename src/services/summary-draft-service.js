@@ -392,8 +392,12 @@ const LAYOUT_TAGS = new Set([
 
 /** 从标签写法里抽出裸标签名：</thinking> / <thinking / thinking> 都得到 thinking */
 export function tagKind(tag) {
-    const name = String(tag || "")
-        .trim()
+    const text = String(tag || "").trim();
+    // 注释块不是普通标签，单独一类，UI 才好分开摆
+    if (text.startsWith("<!--")) {
+        return "comment";
+    }
+    const name = text
         .toLowerCase()
         .replace(/^<\/?\s*/, "")
         .replace(/[\s/>].*$/, "");
@@ -407,6 +411,21 @@ export function tagKind(tag) {
         return "layout";
     }
     return "other";
+}
+
+/**
+ * 取注释块的块首关键字：
+ * `<!-- 自检：... -->` → 自检
+ * `<!-- SDC-start | date=... -->` → SDC-start
+ * 只认第一行，按冒号/竖线/括号切开，最多 12 字，够区分同名同类块。
+ */
+export function commentHeadOf(inner) {
+    const line = String(inner || "").split("\n")[0].trim();
+    if (!line) {
+        return "";
+    }
+    const cut = line.split(/[：:|（(［\[]/)[0].trim();
+    return (cut || line).trim().slice(0, 12);
 }
 
 function escapeRegExp(value) {
@@ -460,20 +479,57 @@ export function scanTagsFromText(text) {
             kind: tagKind(entry.tag),
         });
     }
-    const rank = { suggest: 0, other: 1, layout: 2 };
+    const rank = { suggest: 0, comment: 1, other: 2, layout: 3 };
     result.sort(
         (a, b) =>
             rank[a.kind] - rank[b.kind] ||
             b.count - a.count ||
             a.tag.localeCompare(b.tag),
     );
-    return result;
+
+    // 注释块：上面的标签正则认不出 <!--，所以单独扫一遍，按块首关键字分组
+    const commentStats = new Map();
+    const commentRe = /<!--([\s\S]*?)-->/g;
+    let commentMatch;
+    while ((commentMatch = commentRe.exec(source))) {
+        const inner = String(commentMatch[1] || "");
+        const head = commentHeadOf(inner);
+        const entry = commentStats.get(head) || {
+            head,
+            count: 0,
+            chars: 0,
+            sample: inner.trim(),
+        };
+        entry.count += 1;
+        entry.chars += commentMatch[0].length;
+        commentStats.set(head, entry);
+    }
+    const comments = [...commentStats.values()]
+        .sort((a, b) => b.count - a.count)
+        .map((item) => ({
+            tag: item.head ? `<!--${item.head}-->` : "<!-- -->",
+            head: item.head,
+            count: item.count,
+            paired: true,
+            hasAttr: false,
+            chars: item.chars,
+            percent: source.length ? item.chars / source.length : 0,
+            sample: item.sample,
+            kind: "comment",
+        }));
+
+    return [...comments, ...result];
 }
 
 /** 把标签名转成过滤器认得的配对规则，如 <thinking => </thinking> */
 export function formatTagRule(tag) {
-    const name = String(tag || "")
-        .trim()
+    const raw = String(tag || "").trim();
+    // 注释块直接保留 <!--关键字--> 写法，比「注释:关键字」直观
+    if (raw.startsWith("<!--")) {
+        const head = raw.replace(/^<!--/, "").replace(/-->$/, "").trim();
+        return head ? `<!--${head}-->` : "<!-- -->";
+    }
+    const name = raw
         .toLowerCase()
         .replace(/^<\/?/, "")
         .replace(/\/?>$/, "")
@@ -520,6 +576,19 @@ function resolveRuleToPairs(rule) {
         return [];
     }
 
+    // 注释块优先：<!--自检--> 这种写法里带 --> 和空格，交给通用解析会拆坏
+    const parsedComment = parseCommentRule(text);
+    if (parsedComment) {
+        return [
+            {
+                start: "<!--",
+                end: "-->",
+                truncate: true,
+                head: parsedComment.head,
+            },
+        ];
+    }
+
     const parsedPair = parsePairedRule(text);
     if (parsedPair) {
         return expandBoundaryPairs(
@@ -539,6 +608,18 @@ function resolveRuleToPairs(rule) {
 }
 
 /**
+ * `<!--自检-->` = 只删块首是「自检」的注释块
+ * `<!-- -->`   = 所有注释块全删
+ */
+function parseCommentRule(text) {
+    const match = /^<!--\s*([\s\S]*?)\s*-->$/.exec(String(text || "").trim());
+    if (!match) {
+        return null;
+    }
+    return { head: String(match[1] || "").trim() };
+}
+
+/**
  * 内容过滤：只处理标签对，不再做纯文本替换。
  * 认不出来的规则会被直接忽略——宁可少删，也不会误删正文。
  */
@@ -551,6 +632,7 @@ export function applySummaryFilters(text, rules) {
                 pair.start,
                 pair.end,
                 pair.truncate,
+                pair.head,
             );
         }
     }
@@ -612,7 +694,13 @@ function expandKeywordRule(rule) {
     return [];
 }
 
-function removePairedBlocks(text, startToken, endToken, truncateIfUnclosed = false) {
+function removePairedBlocks(
+    text,
+    startToken,
+    endToken,
+    truncateIfUnclosed = false,
+    head = "",
+) {
     let result = String(text || "");
     if (!startToken || !endToken) {
         return result;
@@ -623,10 +711,13 @@ function removePairedBlocks(text, startToken, endToken, truncateIfUnclosed = fal
         startToken.startsWith("<") || endToken.startsWith("</");
     const startNeedle = ignoreCase ? startToken.toLowerCase() : startToken;
     const endNeedle = ignoreCase ? endToken.toLowerCase() : endToken;
+    const headNeedle = String(head || "").trim().toLowerCase();
 
+    // 带块首条件的规则要能「跳过这一块继续往后找」，所以得记住位置
+    let from = 0;
     while (true) {
         const haystack = ignoreCase ? result.toLowerCase() : result;
-        const start = haystack.indexOf(startNeedle);
+        const start = haystack.indexOf(startNeedle, from);
         if (start === -1) {
             break;
         }
@@ -644,10 +735,28 @@ function removePairedBlocks(text, startToken, endToken, truncateIfUnclosed = fal
             break;
         }
 
+        if (headNeedle) {
+            const inner = result.slice(start + startNeedle.length, end);
+            if (!commentHeadMatches(inner, headNeedle)) {
+                from = end + endNeedle.length;
+                continue;
+            }
+        }
+
         result = result.slice(0, start) + result.slice(end + endNeedle.length);
+        from = 0;
     }
 
     return result;
+}
+
+/** 块首关键字比对：互相前缀都算命中，避免 12 字截断造成漏配 */
+function commentHeadMatches(inner, headNeedle) {
+    const head = commentHeadOf(inner).toLowerCase();
+    if (!head) {
+        return false;
+    }
+    return head.startsWith(headNeedle) || headNeedle.startsWith(head);
 }
 
 /**
@@ -672,6 +781,7 @@ export function collectRemovedSegments(text, rules) {
             const startNeedle = ignoreCase ? pair.start.toLowerCase() : pair.start;
             const endNeedle = ignoreCase ? pair.end.toLowerCase() : pair.end;
             const haystack = ignoreCase ? lower : source;
+            const headNeedle = String(pair.head || "").trim().toLowerCase();
             let cursor = 0;
 
             while (cursor < source.length) {
@@ -692,6 +802,15 @@ export function collectRemovedSegments(text, rules) {
                     break;
                 }
                 const stop = end + endNeedle.length;
+
+                if (headNeedle) {
+                    const inner = source.slice(start + startNeedle.length, end);
+                    if (!commentHeadMatches(inner, headNeedle)) {
+                        cursor = stop;
+                        continue;
+                    }
+                }
+
                 found.push({
                     tag: removedLabel(pair),
                     start,
@@ -722,7 +841,8 @@ export function collectRemovedSegments(text, rules) {
 function removedLabel(pair) {
     const start = String(pair.start || "");
     if (start.startsWith("<!--")) {
-        return "<!-- -->";
+        const head = String(pair.head || "").trim();
+        return head ? `<!--${head}-->` : "<!-- -->";
     }
     const name = start
         .replace(/^</, "")

@@ -335,6 +335,7 @@ export function refreshAutomationUi(force = false) {
     const bar = byId("progress");
     if (bar) {
         let percent = 0;
+        let barState = "waiting";
         try {
             const manual = config.mode === "manual";
             const size = manual
@@ -345,8 +346,12 @@ export function refreshAutomationUi(force = false) {
                 keepRecent: manual ? 1 : Number(config.keepRecent),
                 skipZeroFloor: !!config.skipZeroFloor,
             });
-            if (predicted.state === "ready" || predicted.state === "complete") {
+            if (predicted.state === "ready") {
                 percent = 100;
+                barState = "ready";
+            } else if (predicted.state === "complete") {
+                percent = 100;
+                barState = "complete";
             } else if (predicted.state === "waiting") {
                 const span = Math.max(
                     1,
@@ -362,6 +367,8 @@ export function refreshAutomationUi(force = false) {
             percent = 0;
         }
         bar.style.width = `${percent}%`;
+        // 满格分「凑齐待发」和「这批已完成」两种，颜色一亮一灰，不会都读成已总结
+        bar.dataset.state = barState;
     }
     const reason = byId("reason");
     const lastError = config.lastError;

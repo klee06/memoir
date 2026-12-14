@@ -36,7 +36,7 @@ test("扫描范围改成下拉 + 自定义输入框", () => {
     assert.ok(!panel.includes("cc-scan-quick"), "1/3/5 胶囊应删除");
     assert.ok(!filterUi.includes("syncQuickPills"), "旧胶囊同步函数应删除");
     assert.ok(
-        /\.cc-scan-count\{width:56px!important/.test(panel),
+        /\.cc-scan-custom \.cc-scan-count\{width:44px!important/.test(panel),
         "自定义框宽度必须压过 .cc-modal .cc-input",
     );
 });
@@ -54,7 +54,10 @@ test("下拉与自定义框互相同步，自定义才显示输入框", () => {
 });
 
 test("扫描标签按钮可再点一次收起", () => {
-    assert.ok(filterUi.includes("if (!box.hidden)"), "缺少展开态判断");
+    assert.ok(
+        filterUi.includes("if (!box.hidden && !force)"),
+        "缺少展开态判断",
+    );
     assert.ok(
         filterUi.includes('t("workspace.scanCollapse")'),
         "收起态要换文案",
