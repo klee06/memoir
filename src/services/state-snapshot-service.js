@@ -286,7 +286,7 @@ function applyDoc(doc, { allowResume = false } = {}) {
  * - 指针在末尾 → 追加；
  * - 指针在中间 → 原地替换，绝不截断未来。
  */
-function pushDoc(stack, doc, label) {
+function pushDoc(stack, doc, label, { truncate = false } = {}) {
     const key = docKey(doc);
     // 每记录一步，顺手清掉已经对不上的融合快照，别让它在存档里长期占体积
     pruneFusionSnapshot(doc);
@@ -297,6 +297,12 @@ function pushDoc(stack, doc, label) {
         if (!current.label && label) current.label = label;
         persist(stack);
         return;
+    }
+    if (truncate && stack.index < stack.entries.length - 1) {
+        // 分叉：融合是在当前这一步上另开一条线，原来那条线从这一刻起就不在
+        // 当前路径上了。只有融合传 truncate —— 普通编辑撤回后再改，仍然按
+        // 「不截断未来」处理，免得你改个错字就把后面的步骤丢了。
+        stack.entries.splice(stack.index + 1);
     }
     if (stack.index < stack.entries.length - 1) {
         // 撤回后又改动：插入一步并保留后面的步骤。
@@ -317,6 +323,7 @@ function pushDoc(stack, doc, label) {
         stack.index -= 1;
     }
     if (stack.index < 0) stack.index = 0;
+    if (truncate) pruneFusionToStack(stack);
     persist(stack);
 }
 
@@ -600,6 +607,27 @@ function pruneFusionSnapshot(current) {
     saveMetadataDebounced();
 }
 
+/**
+ * 分叉之后，把指向「已经不在当前路径上」的融合快照清掉。
+ * 不过滤的话，撤销到底时 findFusionEntry 会从旧线上把内容捞回来 ——
+ * 那就等于绕过了分叉，又回到能互相乱回的状态。
+ */
+function pruneFusionToStack(stack) {
+    const store = ensureChatStore();
+    if (store.fusionPending) return; // 融合正在跑，别动
+    const chain = Array.isArray(store.fusionSnapshots)
+        ? store.fusionSnapshots
+        : [];
+    if (!chain.length) return;
+    const alive = new Set(stack.entries.map((entry) => docKey(entry.doc)));
+    const kept = chain.filter(
+        (entry) => alive.has(entry?.keyBefore) || alive.has(entry?.keyAfter),
+    );
+    if (kept.length === chain.length) return;
+    store.fusionSnapshots = kept;
+    saveMetadataDebounced();
+}
+
 /** 栈走不动时，用融合快照这一对来回翻 */
 function applyFusionStep(stack, doc, label, direction) {
     if (direction === "undo") {
@@ -647,7 +675,7 @@ export function markResumePoint() {
 /**
  * 包一个结构性改动：记录前态 → 执行（内部写入不单独记）→ 对齐自检 → 失败整体回滚 → 记一步。
  */
-export async function commitStructuralChange(label, mutate) {
+export async function commitStructuralChange(label, mutate, options = {}) {
     const stack = ensureHistory();
     syncWithStore(stack);
     const before = readDoc();
@@ -678,7 +706,7 @@ export async function commitStructuralChange(label, mutate) {
             code: "inconsistent",
         });
     }
-    pushDoc(stack, after, finalLabel);
+    pushDoc(stack, after, finalLabel, options);
     return { label: finalLabel, summary: after.summary, ranges: after.ranges, at: Date.now() };
 }
 

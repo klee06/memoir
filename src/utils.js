@@ -92,6 +92,24 @@ function toastPalette(type) {
 }
 
 /**
+ * 提示条进场脉冲：铺一层纯色，只动画它的 opacity，0.8 秒淡到透明后自删。
+ *
+ * 用真实元素而不是伪元素，是为了颜色走内联（不依赖 CSS 变量在 keyframes 里取值）；
+ * 只动 opacity 是为了走合成器，不触发父级 backdrop-filter 重新模糊。
+ * 动画一结束就把节点移除，合成层不留在页面上；开了「减少动态效果」时没有
+ * animationend 事件，靠定时器兜底清掉。
+ */
+function mountToastWash(toast, accent, dark) {
+    if (!toast || !accent) return;
+    const wash = document.createElement("span");
+    wash.className = `memoir-toast-wash ${dark ? "cc-wash-strong" : "cc-wash-soft"}`;
+    wash.style.background = accent;
+    wash.addEventListener("animationend", () => wash.remove(), { once: true });
+    toast.insertBefore(wash, toast.firstChild);
+    setTimeout(() => wash.remove(), 1400);
+}
+
+/**
  * 过滤 SillyTavern 的 proxies 列表：第一项恒为 { name: "None", url: "" } 占位，
  * 还有可能混进空项。返回 [{ proxy, index }]，index 保留原始位置供回填使用。
  */
@@ -206,10 +224,12 @@ export function notify(type, message) {
         text-align: left;
         max-width: ${maxWidth};
         pointer-events: none;
+        overflow: hidden;
         transition: opacity 0.4s;
     `;
     // 左侧色条代替整块底色，长文案也不会糊成一片
-    toast.innerHTML = `<span style="flex:0 0 3px;border-radius:2px;background:${accent}"></span><span style="flex:1;min-width:0">${message}</span>`;
+    toast.innerHTML = `<span style="position:relative;z-index:1;flex:0 0 3px;border-radius:2px;background:${accent}"></span><span style="position:relative;z-index:1;flex:1;min-width:0">${message}</span>`;
+    mountToastWash(toast, accent, dark);
 
     // 挂载并强行置顶
     const dialog = document.getElementById("cc-overlay");
@@ -292,14 +312,15 @@ export function notifyDetail({
         max-width: ${maxWidth};
         pointer-events: auto;
         cursor: pointer;
+        overflow: hidden;
         transition: opacity 0.4s;
     `;
 
     const bar = document.createElement("span");
-    bar.style.cssText = `flex:0 0 3px;border-radius:2px;background:${accent}`;
+    bar.style.cssText = `position:relative;z-index:1;flex:0 0 3px;border-radius:2px;background:${accent}`;
 
     const content = document.createElement("span");
-    content.style.cssText = "flex:1;min-width:0";
+    content.style.cssText = "position:relative;z-index:1;flex:1;min-width:0";
 
     const heading = document.createElement("strong");
     heading.dataset.toastTitle = "1";
@@ -315,6 +336,9 @@ export function notifyDetail({
 
     content.append(heading, body);
     toast.append(bar, content);
+    // 常驻条（timeout 0）不脉冲：它一直挂在屏幕上，没有「刚出现」这回事，
+    // 多发一层合成层只是白费电。
+    if (Number(timeout) > 0) mountToastWash(toast, accent, dark);
 
     // 面板开着时挂进 dialog，否则会被遮罩盖住
     const dialog = document.getElementById("cc-overlay");

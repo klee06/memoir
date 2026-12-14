@@ -1656,6 +1656,9 @@ function bindActions(root) {
                                     });
                                     sealFusionSnapshot();
                                 },
+                                // 融合是在当前这一步另开一条线：原来那条从这一刻起
+                                // 就不在路径上了，撤不回去，也不该能互相乱回。
+                                { truncate: true },
                             );
                         } finally {
                             // 写库已经落定，后面还有注入同步等 await，
