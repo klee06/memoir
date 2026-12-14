@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.12.9] - 2026-12-14
+
+### Fixed
+
+- 融合之后「恢复」偶发变灰。融合有自己的一条快照链（最多 3 步），和普通的撤销栈是两套东西；以前只在撤销栈正好走到头时才去查这条链，一旦中间夹了别的写入（保存、删段、外改），栈指针不贴边，「恢复」就不去问融合链，按钮直接灰掉。现在每次都查，`canUndo` / `canRedo` 把栈和融合链合起来算，按钮旁的标签也会显示是「融合」还是普通编辑。
+
+### Tests
+
+- 新增 `tests/fusion-history.test.mjs`：融合单次往返、融合后再写一笔仍可一路撤到底再恢到底、连续三次融合逐层可逆。用例数 193 → 196。
+
 ## [2.12.8] - 2026-12-14
 
 ### Changed

@@ -357,20 +357,26 @@ export function historyState() {
     const current = stack.entries[stack.index];
     const next = stack.entries[stack.index + 1];
     const liveDoc = readDoc();
-    const snapshotUndo =
-        stack.index <= floor && Boolean(fusionUndoDoc(liveDoc));
-    const snapshotRedo =
-        stack.index >= stack.entries.length - 1 &&
-        Boolean(fusionRedoDoc(liveDoc));
-    const undoLabel = snapshotUndo
-        ? "融合"
-        : (current?.label || "").replace(/:before$/, "");
-    const redoLabel = snapshotRedo
-        ? "融合"
-        : (next?.label || "").replace(/:before$/, "");
+    const stackUndo = stack.index > floor;
+    const stackRedo = stack.index < stack.entries.length - 1;
+    // 融合链独立于撤销栈：改动过一次内容后栈的位置可能已经"走到头"，
+    // 但只要当前正是某次融合的后态（或前态），这一对来回就仍然成立。
+    // 以前只在前/后指针贴边时才查链，"撤完却恢复不了"就是这么来的。
+    const fusionUndo = Boolean(fusionUndoDoc(liveDoc));
+    const fusionRedo = Boolean(fusionRedoDoc(liveDoc));
+    const undoLabel = stackUndo
+        ? (current?.label || "").replace(/:before$/, "")
+        : fusionUndo
+          ? "融合"
+          : "";
+    const redoLabel = stackRedo
+        ? (next?.label || "").replace(/:before$/, "")
+        : fusionRedo
+          ? "融合"
+          : "";
     return {
-        canUndo: drifted || stack.index > floor || snapshotUndo,
-        canRedo: stack.index < stack.entries.length - 1 || snapshotRedo,
+        canUndo: drifted || stackUndo || fusionUndo,
+        canRedo: stackRedo || fusionRedo,
         drifted,
         depth: Math.max(0, stack.index - floor),
         index: stack.index,
