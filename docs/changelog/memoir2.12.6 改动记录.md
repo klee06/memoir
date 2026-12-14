@@ -71,3 +71,17 @@
 
 - `reminder-ui.test.mjs`：产品实现从 toastr 换成自定义元素，桩改为提供最小 DOM（`classList` / `style` / `appendChild` / `addEventListener`）与 `notifyDetail` 桩，断言点改为点「查看」按钮。
 - `automation-integration.test.mjs`：因为 `notifyDetail()` 加了 DOM 能力探测，无 DOM 环境下静默跳过，22 个用例恢复通过，产品逻辑零改动。
+
+## 六、2.12.7 补丁：体检没跟着更新
+
+实机截图反馈：改完已总结楼层的正文，「有变动 14-15」亮了，体检却还是「体检通过 · 4段/4条记录」。
+
+先排除算法：构造 `ranges = [0-11, 12-13, 14-15, 16-17]` 且 `14-15` 的 `changed = true`，`analyzeSummaryHealth()` 返回 `changed`（warning）和 `emptyHash`（info），`ok = false`。同一次运行还验证了 `outOfOrder`（乱序 12-13/14-15/0-11 报出 index 3、floor 0-11）与 `overlap`（12-13 + 13-14 报出 count 1、sample 12-14）都正常。所以问题不在检测逻辑。
+
+问题在刷新链路：状态区由 `refreshStatusPanel()` 重绘，体检由 `refreshSegmentsPanel()` 重绘，后者有三处主动 return——总结框有未保存改动、总结框或搜索框有焦点、开着全屏编辑。改楼层正文后走 `forceCheck → automation.run → verifyApprovedSources`，标记落盘，`refreshAutomationUi()` 里 `refreshSegmentsPanel()` 被跳过，只剩状态区重画，于是胶囊变了、体检没变。
+
+修法：`refresh-bus.js` 加 `onHealthRefresh` / `requestHealthRefresh` 这条只针对体检的通道；`segments-panel.js` 注册时只调 `refreshHealthSection()`（只替换 `.cc-health`，不 fallback 全量重绘，不碰 textarea）；`status-panel.js` 的 `refreshStatusPanel()` 末尾请求一次。这样任何让胶囊变化的路径都会让体检同步，且绝不会因为刷新把用户正在编辑的正文冲掉。
+
+顺带修好「批量重新校验」：它原先 `finally` 里只调 `refreshStatusPanel()`，若仍有区间校验失败，体检不会提示。
+
+全量 28 文件 193 用例仍全绿。

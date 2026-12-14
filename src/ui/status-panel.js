@@ -18,7 +18,7 @@ import { collectDuplicateGroups } from "../services/health-check-service.js";
 import { openDuplicatePanel } from "./duplicate-panel.js";
 import { getAutomationRuntime } from "../services/automation-service.js";
 import { getPromptProfileById, STYLE_PATCHES } from "../prompts/prompt-registry.js";
-import { onRefresh } from "./refresh-bus.js";
+import { onRefresh, requestHealthRefresh } from "./refresh-bus.js";
 
 const CHIP_LIMIT = 6;
 const expandedKeys = new Set();
@@ -220,6 +220,10 @@ export function refreshStatusPanel() {
     box.querySelector("#cc-status-duplicate")?.addEventListener("click", () => {
         openDuplicatePanel();
     });
+
+    // 「有变动」由状态区先亮出来；体检读的是同一批区间，这里顺手让它对齐，
+    // 否则改完楼层只能看到胶囊变、体检还写着"通过"。
+    requestHealthRefresh();
 }
 
 function bindRevalidateButton(box) {

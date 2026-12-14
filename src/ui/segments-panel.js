@@ -66,7 +66,7 @@ import {
     sealFusionSnapshot,
     undo,
 } from "../services/state-snapshot-service.js";
-import { onRefresh } from "./refresh-bus.js";
+import { onRefresh, onHealthRefresh } from "./refresh-bus.js";
 
 let isFusing = false;
 let isRepairing = false;
@@ -1834,5 +1834,10 @@ function escA(s) {
 }
 
 onRefresh(refreshSegmentsPanel);
+// 状态区每次重绘都顺带对一次体检：只换 .cc-health，不碰正文框，
+// 所以哪怕总结框正被编辑，胶囊亮了体检也不会落下。
+onHealthRefresh(() => {
+    refreshHealthSection();
+});
 
 

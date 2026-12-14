@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.12.7] - 2026-12-14
+
+### Fixed
+
+- 改了已总结楼层的正文后，「有变动」亮了、体检却还写着"通过"。体检本身算得没错（`changed` 会正常报成 warning），是它没被重绘：状态区随时重画，体检却要等总结区整体重绘，而整体重绘在"总结框有焦点 / 有未保存改动 / 开着全屏编辑"时会主动跳过。现在加了条只针对体检的刷新通道——状态区每次重绘都顺手换一次 `.cc-health` 那一段，不碰正文框，所以哪怕正在编辑总结，胶囊和体检也不会再各说各的。
+- 同一个根因下还修好了「批量重新校验」：校验完只刷了状态区，若仍有区间不匹配，体检不会提示。
+
 ## [2.12.6] - 2026-12-14
 
 ### Changed
