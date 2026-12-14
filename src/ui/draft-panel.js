@@ -38,6 +38,9 @@ let currentDraftId = null;
  * 锁在「生成新草稿 / 驳回 / 重开面板」时解开，全是用户主动动作。
  */
 let previewLocked = false;
+// 锁只管采纳刚完成的那一小会儿：挡住异步回填的旧草稿，到点自动放开。
+// 不放的话，自动化续杯产生的新草稿永远画不进预览区。
+const PREVIEW_LOCK_MS = 1500;
 
 export function unlockDraftPreview() {
     previewLocked = false;
@@ -126,13 +129,11 @@ export function bindDraftPanel() {
                         const draft =
                             (currentDraftId && getDraft(currentDraftId)) ||
                             getCurrentDraft();
-                        let result;
                         // 🚨 小熊猫：强行点草稿确认时，直接给底层数据打补丁，绕过安全拦截！
                         if (draft?.origin === "automation") {
-                            result =
-                                await getAutomationRuntime().actions.acceptPending(
-                                    target,
-                                );
+                            await getAutomationRuntime().actions.acceptPending(
+                                target,
+                            );
                         } else {
                             // 手动生成的草稿：同样走 journal，保证“撤销最近采用”能回滚
                             const state = getAutomationRuntime()?.state();
@@ -141,7 +142,7 @@ export function bindDraftPanel() {
                                 state.reason = "";
                                 state.status = "idle";
                             }
-                            result = await getAutomationRuntime().actions.adoptDraft(
+                            await getAutomationRuntime().actions.adoptDraft(
                                 target,
                                 draft,
                             );
@@ -156,12 +157,13 @@ export function bindDraftPanel() {
                             ensureChatStore().approvedRanges || [],
                         );
                         previewLocked = true;
+                        // 到点必须放开：否则自动化续杯出来的新草稿会一直看不见
+                        setTimeout(() => {
+                            previewLocked = false;
+                        }, PREVIEW_LOCK_MS);
                         await syncInjectionPrompt();
                         refreshInjectionDepthControl();
-                        renderApprovedSummaryPreview(
-                            result.cumulativeSummary,
-                            survivor,
-                        );
+                        renderAfterApprove(survivor);
                         refreshStatusPanel();
                         refreshSegmentsPanel();
                         fillSuggestedDraftRange();
@@ -333,28 +335,21 @@ function renderDraftPreview(draft) {
     ].join("\n");
 }
 
-function renderApprovedSummaryPreview(cumulativeSummary, survivor = null) {
+function renderAfterApprove(survivor = null) {
     const preview = document.getElementById("cc-draft-preview");
     if (!preview) return;
-    // 已经采纳了，没有可审的东西，审核条跟着收起来
-    syncReviewBar(false);
-
-    const lines = [
-        `【${t("draft.archiveBody")}】`,
-        cumulativeSummary || t("draft.empty"),
-    ];
-    if (survivor?.range) {
-        const start = survivor.range.startFloor ?? survivor.range.startMes;
-        const end = survivor.range.endFloor ?? survivor.range.endMes;
-        lines.push(
-            "",
-            t("draft.stillPending", {
-                range: `#${start}-${end}`,
-            }),
-        );
+    // 这份草稿已经采纳，就没有「待审」的东西了，预览区回到空态。
+    // 完整大总结归总结区，这里只负责审草稿。
+    if (survivor?.id) {
+        // 还留着另一份待审草稿：直接接着画出来，能连着审
+        currentDraftId = survivor.id;
+        previewLocked = false;
+        syncReviewBar(true);
+        renderDraftPreview(survivor);
+        return;
     }
-
-    preview.textContent = lines.join("\n");
+    syncReviewBar(false);
+    preview.textContent = t("workspace.noDraft");
 }
 
 function getInputValue(id) {
