@@ -89,6 +89,8 @@ export function hasUnsavedSummaryEdits() {
 export function refreshSegmentsPanel(force = false) {
     const root = document.getElementById("cc-segment-list");
     if (!root) return;
+    // 这一屏马上要重建，旧标记和它的定时器一起收掉
+    clearSegMarker(root.querySelector(".cc-ta-wrap"));
     const activeTextarea = root.querySelector("#cc-cumulative-summary");
     const chatKey = getCurrentChatKey();
     if (!force && activeTextarea && activeTextarea.value !== activeTextarea.dataset.savedValue) {
@@ -1092,8 +1094,12 @@ function bindSegmentTools(root) {
         segmentToolsOpen = !segmentToolsOpen;
         panel.hidden = !segmentToolsOpen;
         toggle.classList.toggle("active", segmentToolsOpen);
-        if (segmentToolsOpen) renderChips();
-        else segmentSelection = { index: -1, from: 0, to: 0 };
+        if (segmentToolsOpen) {
+            renderChips();
+        } else {
+            segmentSelection = { index: -1, from: 0, to: 0 };
+            clearSegMarker(textarea.closest(".cc-ta-wrap"));
+        }
     });
 
     deleteBtn?.addEventListener("click", () => {
@@ -1200,6 +1206,8 @@ function highlightSegment(textarea, from, to) {
 
     const restore = () => {
         textarea.readOnly = false;
+        // 高亮让位给光标：标记留着会盖在正在编辑的那几行上
+        clearSegMarker(textarea.closest(".cc-ta-wrap"));
         document.removeEventListener("pointerdown", onOutside, true);
         textarea.removeEventListener("keydown", restore);
         if (unlockEditor === restore) unlockEditor = null;
@@ -1219,28 +1227,24 @@ function highlightSegment(textarea, from, to) {
 }
 
 let segMarkerTimer = null;
+let segMarkerCleanup = null;
 
 function clearSegMarker(wrap) {
     if (segMarkerTimer) {
         clearTimeout(segMarkerTimer);
         segMarkerTimer = null;
     }
+    if (segMarkerCleanup) {
+        segMarkerCleanup();
+        segMarkerCleanup = null;
+    }
     wrap?.querySelectorAll(".cc-seg-marker").forEach((node) => node.remove());
 }
 
-/** 在 textarea 上盖一条金色标记，1.8 秒后自己淡出；一滚动就撤掉，免得错位 */
-function paintSegMarker(textarea, from, to) {
-    const wrap = textarea.closest(".cc-ta-wrap");
-    if (!wrap) {
-        return;
-    }
-    clearSegMarker(wrap);
-
+/** 段首/段尾在正文里的纵向偏移；量不准就按行数估，绝不因为这步失败就不画。 */
+function segMarkerOffsets(textarea, from, to) {
     const cs = getComputedStyle(textarea);
     const lineHeight = parseFloat(cs.lineHeight) || 20;
-    const padLeft = parseFloat(cs.paddingLeft) || 0;
-    const padRight = parseFloat(cs.paddingRight) || 0;
-
     let topFrom = null;
     let topTo = null;
     try {
@@ -1251,45 +1255,78 @@ function paintSegMarker(textarea, from, to) {
         topTo = null;
     }
     if (topFrom === null || !Number.isFinite(topFrom)) {
-        return;
+        const lines = textarea.value.slice(0, from).split("\n").length - 1;
+        topFrom = lines * lineHeight;
     }
-    if (topTo === null || !Number.isFinite(topTo) || topTo < topFrom) {
+    if (topTo === null || !Number.isFinite(topTo) || topTo <= topFrom) {
         topTo = topFrom + lineHeight;
     }
+    return { topFrom, topTo, lineHeight };
+}
 
-    const baseTop = textarea.offsetTop;
-    const viewTop = baseTop + topFrom - textarea.scrollTop;
-    const viewBottom = baseTop + topTo - textarea.scrollTop;
-    const minTop = baseTop;
-    const maxBottom = baseTop + textarea.clientHeight;
+/**
+ * 在 textarea 上盖一条金色标记，1.8 秒后自己淡出。
+ *
+ * 位置一律用 getBoundingClientRect 对比，不碰 offsetParent ——
+ * 手机上一换视口 offsetTop 的参照就可能变，标记会跑到别处、
+ * 甚至高度算成负数，表现就是"点第二段什么都不亮"。
+ * 滚动也不再删标记，只跟着重算，免得刚画上就被自己的滚动抹掉。
+ */
+function paintSegMarker(textarea, from, to) {
+    const wrap = textarea.closest(".cc-ta-wrap");
+    if (!wrap) return;
+    clearSegMarker(wrap);
 
-    const boxTop = Math.max(minTop, viewTop);
-    const boxBottom = Math.min(maxBottom, Math.max(viewBottom, viewTop + lineHeight));
-    const boxHeight = boxBottom - boxTop;
-    if (!(boxHeight > 4)) {
-        return;
-    }
+    const { topFrom, topTo, lineHeight } = segMarkerOffsets(textarea, from, to);
+    const cs = getComputedStyle(textarea);
+    const padLeft = parseFloat(cs.paddingLeft) || 0;
+    const padRight = parseFloat(cs.paddingRight) || 0;
+    const taRect = textarea.getBoundingClientRect();
+    const wrapRect = wrap.getBoundingClientRect();
+    const baseTop = taRect.top - wrapRect.top;
+    const baseLeft = taRect.left - wrapRect.left;
 
     const marker = document.createElement("div");
     marker.className = "cc-seg-marker";
-    marker.style.top = `${boxTop}px`;
-    marker.style.height = `${boxHeight}px`;
-    marker.style.left = `${textarea.offsetLeft + padLeft - 2}px`;
-    marker.style.width = `${Math.max(24, textarea.clientWidth - padLeft - padRight + 4)}px`;
+
+    const place = () => {
+        const viewTop = baseTop + topFrom - textarea.scrollTop;
+        const viewBottom = baseTop + topTo - textarea.scrollTop;
+        const minTop = baseTop;
+        const maxBottom = baseTop + textarea.clientHeight;
+        let boxTop = Math.max(minTop, viewTop);
+        let boxBottom = Math.min(maxBottom, viewBottom);
+        if (boxBottom - boxTop < lineHeight) {
+            // 段落在视野外、或者位置没量准：贴着可见区画一行。
+            // 宁可位置糙一点，也不能让"点了没反应"成立。
+            boxTop = Math.min(
+                Math.max(minTop, viewTop),
+                Math.max(minTop, maxBottom - lineHeight),
+            );
+            boxBottom = boxTop + lineHeight;
+        }
+        marker.style.top = `${boxTop}px`;
+        marker.style.height = `${boxBottom - boxTop}px`;
+        marker.style.left = `${baseLeft + padLeft - 2}px`;
+        marker.style.width = `${Math.max(24, textarea.clientWidth - padLeft - padRight + 4)}px`;
+    };
+
+    place();
     wrap.appendChild(marker);
 
-    const drop = () => {
-        textarea.removeEventListener("scroll", drop);
-        clearSegMarker(wrap);
+    const onScroll = () => {
+        if (!marker.isConnected) return;
+        place();
     };
-    textarea.addEventListener("scroll", drop);
+    textarea.addEventListener("scroll", onScroll);
+    segMarkerCleanup = () => textarea.removeEventListener("scroll", onScroll);
 
     segMarkerTimer = setTimeout(() => {
-        // 标记消失时顺手把滚动监听摘掉，别让它一直挂到下一次滚动
-        textarea.removeEventListener("scroll", drop);
+        segMarkerTimer = null;
+        textarea.removeEventListener("scroll", onScroll);
+        segMarkerCleanup = null;
         marker.classList.add("is-out");
         setTimeout(() => marker.remove(), 420);
-        segMarkerTimer = null;
     }, 1800);
 }
 

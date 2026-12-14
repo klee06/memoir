@@ -166,12 +166,18 @@ test("注入状态行与体检条拉开间距", () => {
     );
 });
 
-test("段跳转额外盖一条金色标记，滚动即撤", () => {
+test("段跳转盖一条金色标记，滚动时跟着重算而不是撤掉", () => {
     assert.ok(segments.includes("function paintSegMarker"), "缺少标记绘制");
     assert.ok(segments.includes("cc-seg-marker"), "缺少标记节点类名");
+    // 手机上 focus 引起的滚动可能紧跟在绘制之后到达。
+    // 那时把标记撤掉，用户看到的就是"闪一帧就没了"，所以改成跟着重算位置。
     assert.ok(
-        segments.includes('textarea.addEventListener("scroll", drop)'),
-        "滚动后要撤掉标记，避免错位",
+        segments.includes('textarea.addEventListener("scroll", onScroll)'),
+        "滚动后要重算标记位置",
+    );
+    assert.ok(
+        !segments.includes('textarea.addEventListener("scroll", drop)'),
+        "旧的“滚动即撤”逻辑要去掉",
     );
     assert.ok(
         /\.cc-seg-marker\{[^}]*position:absolute/.test(panel),

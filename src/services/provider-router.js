@@ -2,6 +2,7 @@ import { runStSummaryProvider } from "./providers/st-provider.js";
 import { runCustomSummaryProvider } from "./providers/custom-provider.js";
 import { isIndependentApiConfigured } from "../state/settings-store.js";
 import { recordRequest } from "./request-log-service.js";
+import { withTransportRetry } from "./transport-retry.js";
 
 function promptCharsOf(request) {
     const bundle = request?.promptBundle || {};
@@ -21,17 +22,28 @@ function modelOf(settings) {
 /**
  * 唯一的模型出口。这里顺手记一条"最近请求"日志：
  * 只留时间/耗时/模型/字数/成败原因，不留任何正文，失败也照样记。
+ *
+ * 传输层失败（超时 / 断流 / 429 / 5xx）在这里重试一次：总结、融合、
+ * 自动三条链都走这个出口，包在这一层就不用每个调用点各写一遍。
  */
-export async function runSummaryProvider(
+export async function runSummaryProvider(request, settings, options = {}) {
+    return withTransportRetry(
+        (attempt) => runSummaryProviderOnce(request, settings, { ...options, attempt }),
+        { signal: options.signal },
+    );
+}
+
+async function runSummaryProviderOnce(
     request,
     settings,
-    { signal, automatic = false, kind = "summary" } = {},
+    { signal, automatic = false, kind = "summary", attempt = 1 } = {},
 ) {
     const startedAt = Date.now();
     const base = {
         kind,
         model: modelOf(settings),
         promptChars: promptCharsOf(request),
+        attempt,
     };
 
     try {

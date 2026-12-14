@@ -65,7 +65,7 @@ function short(text, max = 160) {
  * 记一次请求。第一次调用是在请求结束后，参数都由调用方算好。
  * @param {{kind?: string, ok: boolean, ms?: number, model?: string,
  *          provider?: string, code?: string, message?: string,
- *          promptChars?: number, replyChars?: number}} input
+ *          promptChars?: number, replyChars?: number, attempt?: number}} input
  */
 export function recordRequest(input = {}) {
     const list = load();
@@ -80,6 +80,7 @@ export function recordRequest(input = {}) {
         message: short(input.message || "", 160),
         promptChars: Math.max(0, Math.round(Number(input.promptChars) || 0)),
         replyChars: Math.max(0, Math.round(Number(input.replyChars) || 0)),
+        attempt: Math.max(1, Math.round(Number(input.attempt) || 1)),
     });
     while (list.length > MAX_ENTRIES) list.shift();
     persist();
@@ -112,6 +113,7 @@ export function formatRequestLog() {
                 requestKindLabel(item.kind),
                 `${(item.ms / 1000).toFixed(1)}s`,
             ];
+            if (Number(item.attempt) > 1) parts.push("重试");
             if (item.model) parts.push(item.model);
             if (item.promptChars) parts.push(`入 ${item.promptChars} 字`);
             if (item.replyChars) parts.push(`出 ${item.replyChars} 字`);

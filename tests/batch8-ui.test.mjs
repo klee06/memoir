@@ -217,7 +217,7 @@ test("段跳转的滚动监听在标记消失时一并摘掉", () => {
         paint.indexOf("segMarkerTimer = setTimeout") + 320,
     );
     assert.ok(
-        timerBlock.includes('textarea.removeEventListener("scroll", drop)'),
+        timerBlock.includes('removeEventListener("scroll", onScroll)'),
         "定时器里要移除滚动监听",
     );
 });
