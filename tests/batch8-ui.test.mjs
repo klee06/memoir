@@ -198,12 +198,34 @@ test("工作台的折叠组和草稿区之间要有间距", () => {
         ),
         "桌面端缺相邻间距",
     );
+    // 手机端不再单独收窄，跟桌面同为 12px
     const mobile = panel.slice(panel.indexOf("@media (max-width:720px)"));
     assert.ok(
-        mobile.includes(
-            '.cc-page[data-cc-page="workspace"]>.cc-group+.cc-card{margin-top:10px}',
-        ),
-        "手机端缺相邻间距",
+        !mobile.includes(".cc-group+.cc-card{margin-top:10px}"),
+        "手机端不该再有 10px 的例外间距",
+    );
+});
+
+test("预览数据要带上 bodyRaw，已删除清单才渲染得出来", () => {
+    assert.ok(
+        filterUi.includes("bodyRaw,"),
+        "buildPreviewData 的返回值里缺 bodyRaw",
+    );
+    assert.ok(
+        filterUi.includes("collectRemovedSegments(data.bodyRaw"),
+        "清单读取的字段名要和返回值一致",
+    );
+});
+
+test("折叠条的竖条只给顶级卡和分组头，子级不画条", () => {
+    assert.ok(panel.includes(".cc-group-name::before"), "分组头要有竖条");
+    assert.ok(
+        !/\.cc-group \.cc-card-head strong::before/.test(panel),
+        "展开后的子级卡片不该再画竖条",
+    );
+    assert.ok(
+        panel.includes("padding:10px 8px 10px 11px"),
+        "子级标题左内边距要让文字落在竖条标题的同一列",
     );
 });
 

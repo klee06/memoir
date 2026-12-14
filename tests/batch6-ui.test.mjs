@@ -128,6 +128,12 @@ test("collectRemovedSegments 忽略大小写、支持注释与未闭合截断", 
     assert.equal(unclosed[0].content, "<thinking>没闭合");
 });
 
+test("collectRemovedSegments 非字符串入参直接返回空，不吞成空清单", () => {
+    assert.deepEqual(collectRemovedSegments(undefined, ["think"]), []);
+    assert.deepEqual(collectRemovedSegments(null, ["think"]), []);
+    assert.deepEqual(collectRemovedSegments(123, ["think"]), []);
+});
+
 test("collectRemovedSegments 与实际过滤结果口径一致", () => {
     const text = "<status>状态</status>正文<title>标题</title>尾巴";
     const rules = ["<status => </status>", "<title => </title>"];

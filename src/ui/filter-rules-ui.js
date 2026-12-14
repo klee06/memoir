@@ -229,6 +229,7 @@ function buildPreviewData() {
     const after = bodyFiltered.length;
     return {
         picked,
+        bodyRaw,
         displayRaw,
         displayFiltered,
         before,

@@ -1145,12 +1145,12 @@ const CSS = `
 .cc-group.cc-group-collapsed .cc-group-body{display:none}
 .cc-group .cc-card{border:0;border-radius:10px;background:transparent;padding:4px 6px}
 .cc-group .cc-card+.cc-card{border-top:1px solid color-mix(in srgb,var(--cc-border) 20%,transparent);margin-top:0}
-.cc-group .cc-card-head{margin-bottom:0;padding:10px 8px;border-radius:9px}
+.cc-group .cc-card-head{margin-bottom:0;padding:10px 8px 10px 11px;border-radius:9px}
 .cc-group .cc-card-head.cc-collapse-toggle:hover{background:color-mix(in srgb,var(--cc-accent) 7%,transparent)}
 .cc-group .cc-collapsible:not(.cc-collapsed) .cc-card-head{margin-bottom:8px}
 .cc-group .cc-card-head strong{font-size:13px;font-weight:550}
 .cc-group .cc-collapse-body{padding:0 2px}
-.cc-card+.cc-card{margin-top:10px}
+.cc-card+.cc-card{margin-top:12px}
 /* 设置页四个大块（自动化 / 基本 / 总结 / 最近请求）间距统一 */
 .cc-page[data-cc-page="settings"]>.cc-card+.cc-card,
 .cc-page[data-cc-page="settings"]>.cc-card+.cc-group,
@@ -1160,7 +1160,9 @@ const CSS = `
 .cc-page[data-cc-page="summary"]>.cc-group+.cc-group,
 .cc-page[data-cc-page="summary"]>.cc-group+.cc-card,
 .cc-page[data-cc-page="workspace"]>.cc-group+.cc-group,
-.cc-page[data-cc-page="workspace"]>.cc-group+.cc-card{margin-top:12px}.cc-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}.cc-card-head strong{font-size:14px}
+.cc-page[data-cc-page="workspace"]>.cc-group+.cc-card{margin-top:12px}.cc-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}.cc-card-head strong{font-size:13.5px;font-weight:600;letter-spacing:.01em}
+/* 块与块之间只有一种间距：12px（原先基础卡 10、组合 12、手机例外 10 三档并存） */
+.cc-card+.cc-card{margin-top:12px}
 #cc-automation-options{margin-top:10px}#cc-automation-hide-row{margin-top:10px}#cc-automation-profile{overflow-wrap:anywhere;margin-top:10px}#cc-automation-status{margin-bottom:10px}#cc-automation-reason:empty{display:none}.cc-modal [hidden]{display:none!important}
 #cc-automation-toggle{width:36px;min-height:36px;color:var(--cc-text);background:none;border:0;padding:0;flex-shrink:0}
 .cc-automation-title{display:flex;align-items:center;gap:10px;min-width:0}.cc-automation-title .cc-btn{flex-shrink:0}
@@ -1283,16 +1285,18 @@ const CSS = `
 .cc-filter .cc-card-head{margin-bottom:0}
 /* 内容过滤已经搬出「手动操作」组，这一条原来靠 .cc-group 的规则，现在自己补 */
 .cc-filter:not(.cc-collapsed) .cc-card-head{margin-bottom:8px}
-/* 顶层折叠卡的标题也带一条黄竖条，跟折叠组的 .cc-group-name 对齐 */
+/* 折叠条标题：竖条只给顶级折叠卡和折叠组头，展开后的子级一律不画条。
+   画法统一成 flex 盒（竖条是 flex item，天然垂直居中），不再靠 vertical-align 跟基线 */
+.cc-page[data-cc-page="workspace"]>.cc-filter>.cc-card-head strong,
+.cc-page[data-cc-page="settings"]>.cc-card>.cc-card-head strong{display:inline-flex;align-items:center;gap:8px;font-size:13.5px;font-weight:600;letter-spacing:.01em}
 .cc-page[data-cc-page="workspace"]>.cc-filter>.cc-card-head strong::before,
-.cc-page[data-cc-page="settings"]>.cc-card>.cc-card-head strong::before{content:"";display:inline-block;width:3px;height:13px;border-radius:2px;background:var(--cc-accent);opacity:.85;margin-right:8px;vertical-align:-1px}
+.cc-page[data-cc-page="settings"]>.cc-card>.cc-card-head strong::before{content:"";flex:0 0 3px;width:3px;height:13px;border-radius:2px;background:var(--cc-accent);opacity:.85}
 /* 设置页里直接挂在 .cc-page 下的折叠卡（目前是「最近请求」）沿用组内卡的间距体系，
    否则它用基础 .cc-card 的 14px 内边距 + head 的 10px 下边距，收起时会比同页的卡厚一圈 */
 .cc-page[data-cc-page="settings"]>.cc-card.cc-flat{padding:4px 6px}
 .cc-page[data-cc-page="settings"]>.cc-card.cc-flat>.cc-card-head{padding:10px 8px;margin-bottom:0;border-radius:9px}
 .cc-page[data-cc-page="settings"]>.cc-card.cc-flat>.cc-card-head.cc-collapse-toggle:hover{background:color-mix(in srgb,var(--cc-accent) 7%,transparent)}
 .cc-page[data-cc-page="settings"]>.cc-card.cc-flat:not(.cc-collapsed)>.cc-card-head{margin-bottom:8px}
-.cc-page[data-cc-page="settings"]>.cc-card.cc-flat>.cc-card-head strong{font-size:13px;font-weight:550}
 .cc-page[data-cc-page="settings"]>.cc-card.cc-flat>.cc-collapse-body{padding:0 2px}
 .cc-filter-head-right{display:inline-flex;align-items:center;gap:8px;flex-shrink:0}
 .cc-scan{margin-top:10px;padding:10px;border-radius:12px;border:1px dashed color-mix(in srgb,var(--cc-border) 55%,transparent);background:color-mix(in srgb,var(--cc-field) 35%,transparent)}
@@ -1345,7 +1349,7 @@ const CSS = `
 .cc-rule-del{flex:0 0 auto;width:30px;height:30px;border-radius:8px;border:1px solid transparent;background:transparent;color:var(--cc-dim);cursor:pointer;font-size:13px;line-height:1;display:inline-flex;align-items:center;justify-content:center;transition:all .15s}
 .cc-rule-del:hover{color:#d9534f;border-color:color-mix(in srgb,#d9534f 45%,transparent);background:color-mix(in srgb,#d9534f 12%,transparent)}
 .cc-manual{margin-top:12px}
-.cc-manual summary{cursor:pointer;font-size:.82em;color:var(--cc-dim);font-weight:600;padding:4px 0}
+.cc-manual summary{cursor:pointer;font-size:13px;color:var(--cc-dim);font-weight:550;padding:4px 0 4px 11px}
 .cc-manual textarea{margin-top:8px}
 .cc-st-readout{margin-top:10px;padding:9px 12px;border-radius:11px;border:1px solid color-mix(in srgb,var(--cc-border) 45%,transparent);background:color-mix(in srgb,var(--cc-field) 55%,transparent);font-size:.84em;line-height:1.5;color:var(--cc-text);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .cc-st-readout b{font-weight:700}
@@ -1579,7 +1583,13 @@ const CSS = `
     .cc-status-grid{grid-template-columns:1fr}
     .cc-theme-grid{grid-template-columns:repeat(2,1fr)}
     .cc-card{padding:10px}
-    .cc-page[data-cc-page="workspace"]>.cc-group+.cc-card{margin-top:10px}
+    /* 块间距不再单独收窄，和桌面同为 12px；这里只把折叠条的文字左起点收到 23px，
+       四类标题（顶级卡 / 分组头 / 请求日志 / 手写说明）仍然共用一条竖线 */
+    .cc-page>.cc-card>.cc-card-head{padding-left:2px}
+    .cc-page[data-cc-page="settings"]>.cc-card.cc-flat>.cc-card-head{padding:10px 8px 10px 6px}
+    .cc-group-head{padding:12px}
+    .cc-group .cc-card-head{padding:10px 8px 10px 9px}
+    .cc-manual summary{padding-left:13px}
     .cc-actions,.cc-action-row{gap:6px}
     .cc-btn{padding:7px 12px;font-size:12px;min-height:40px}
     /* 主操作给足热区，次要按钮维持 36，避免整行被撑成两排 */

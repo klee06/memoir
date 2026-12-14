@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.13.2] - 2026-12-15
+
+### Fixed
+
+- 预览弹窗底部的「已删除 N 处 · X 字」从来不显示，无论过滤规则命中多少。`buildPreviewData()` 里算好了 `bodyRaw`（只拼正文的原始文本），但 `return` 的对象里漏了这个字段；下游 `buildRemovedBox()` 读的是 `collectRemovedSegments(data.bodyRaw, …)`，拿到 `undefined` 后被 `String(undefined || "")` 变成空串，函数第一层判断直接 `return []`，整块 `return null`。补上字段即可，过滤判定一个字没动。
+- `collectRemovedSegments()` 加了入参类型守卫：非字符串直接返回空数组，不再隐式转换。以后再有人漏传字段，至少不会把「undefined」这种值当正文去扫。
+
+### Changed
+
+- 折叠条统一。原来 18 根标题混着四套样式：三档字号（14/700、13.5/600、13/550）、一个 `.82em` 的 details、三档左缩进（25px、21px、14px），而且竖条是两段代码画的——组头靠 `.cc-group-name::before`（`inline-flex` 居中），顶级卡靠 `strong::before`（`inline-block` + `vertical-align:-1px` 跟基线），字号一变高低就对不上。现在：
+  - 竖条只有一种画法，`inline-flex` + `gap:8px`，竖条作为 flex item 天然垂直居中，不再碰基线。
+  - 竖条只给标题：顶级折叠卡（自动总结、注入策略、内容过滤、请求日志）和折叠组头。展开后的子级卡片一律不画条。
+  - 字号两档：带条的 13.5/600，子级 13/550。`<details>` 的「规则手写说明」从 `.82em` 提到 13px。
+  - 左缩进统一：所有标题文字落在同一列，桌面 25px、手机 23px（相对面板内容区）。子级没有条，靠 `padding-left` 补出竖条 + `gap` 的 11px，文字和组头标题仍然一条竖线。
+- 块与块之间的间距统一成 12px。原来基础卡片 10px、设置页组合 12px、手机端工作台还有一条 10px 的例外，同一个面板里三种间隔。
+
+### Tests
+
+- `tests/batch8-ui.test.mjs` 新增 2 例：`buildPreviewData` 必须返回 `bodyRaw` 且与读取字段一致；竖条只出现在顶级卡与分组头、子级标题左内边距与竖条列对齐。手机端「10px 例外间距」的旧断言改成「不该再有」。
+- `tests/batch6-ui.test.mjs` 新增 1 例：`collectRemovedSegments` 收到 undefined / null / 数字时返回空数组。
+- 用例数 202 → 205。
+
 ## [2.13.1] - 2026-12-15
 
 ### Changed

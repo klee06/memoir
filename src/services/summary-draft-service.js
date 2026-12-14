@@ -762,7 +762,12 @@ function commentHeadMatches(inner, headNeedle) {
  * 只服务于展示，不参与生成；位置基于原始文本，重叠区间会合并。
  */
 export function collectRemovedSegments(text, rules) {
-    const source = String(text || "");
+    // 只接受字符串：上游字段漏传时直接返回空，避免把 undefined 隐式转成
+    // 其它形态后被当成「命中 0 处」，把问题藏起来
+    if (typeof text !== "string") {
+        return [];
+    }
+    const source = text;
     if (!source) {
         return [];
     }
