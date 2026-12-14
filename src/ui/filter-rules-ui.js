@@ -394,10 +394,8 @@ function buildRemovedBox(data) {
         const snippet = document.createElement("div");
         snippet.className = "cc-preview-snippet";
         snippet.hidden = true;
-        snippet.textContent =
-            item.content.length > 240
-                ? `${item.content.slice(0, 240)}…`
-                : item.content;
+        // 整段展示：截到 240 字会让长块只能看到开头，判断不了删得对不对
+        snippet.textContent = item.content;
 
         toggle.addEventListener("click", () => {
             snippet.hidden = !snippet.hidden;

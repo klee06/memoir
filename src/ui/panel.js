@@ -1372,6 +1372,8 @@ const CSS = `
 .cc-preview-removed-list{padding:0 16px 10px;display:flex;flex-direction:column;gap:6px;overflow-y:auto}
 .cc-preview-removed-item{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:7px 10px;border-radius:9px;border:1px solid color-mix(in srgb,var(--cc-border) 35%,transparent);background:color-mix(in srgb,var(--cc-field) 45%,transparent);font-size:.78em}
 .cc-preview-removed-item code{background:transparent;color:var(--cc-text);font-size:11.5px;padding:0;border:none}
+/* 总结区的概况/楼层统计：内容块自带底色，直接顶在组头下面像被压住，留一点气 */
+.cc-page[data-cc-page="summary"] .cc-group-body{padding-top:8px}
 .cc-preview-removed-size{color:var(--cc-dim)}
 .cc-preview-removed-toggle{margin-left:auto;background:transparent;border:none;color:var(--cc-accent);font:inherit;font-size:.95em;font-weight:700;cursor:pointer;padding:2px 4px}
 .cc-preview-snippet{flex:1 1 100%;white-space:pre-wrap;word-break:break-word;font-family:"SFMono-Regular","Menlo","Consolas",monospace;font-size:11.5px;line-height:1.6;color:var(--cc-dim);padding-top:6px;border-top:1px dashed color-mix(in srgb,var(--cc-border) 35%,transparent)}

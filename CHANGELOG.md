@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.13.3] - 2026-12-15
+
+### Changed
+
+- 预览弹窗里「已删除」的片段改成整段展开，不再截到 240 字加省略号。清单的用途是核对「这段该不该删」，只给开头 240 字，长块后半段写了什么完全看不到，等于没给。现在点「看片段」就是全文，超长时在清单内滚动。
+- 总结区的「聊天概况」「楼层统计」两个折叠组，组头到内容之间补 8px。内容块自带底色和描边，原来紧贴着组头那行底边，看起来像被压在上面。只作用于总结区，设置页的折叠组不动。
+
+### Tests
+
+- 用例数维持 205，无新增断言（两处都是纯样式与展示阈值调整，已有用例覆盖结构）。
+
 ## [2.13.2] - 2026-12-15
 
 ### Fixed
