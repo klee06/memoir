@@ -52,6 +52,20 @@ test("版本号换成自己的，作者保持原作者不动", () => {
     assert.equal(manifest.author, "Asobi-123", "作者字段不动");
 });
 
+test("融合两列必须同高，不许被相邻字段的 margin 顶下去", () => {
+    // .cc-field+.cc-field 有 margin-top:10px，只豁免了 .cc-g2/.cc-g3，
+    // 漏掉 .cc-fuse-row 的话右边那一列会整体下沉 10px：标签歪、输入框也歪。
+    assert.ok(
+        /\.cc-field\+\.cc-field\{[^}]*margin-top:10px/.test(panel),
+        "相邻字段的 10px 间距是通用规则，应该还在",
+    );
+    const field = block(".cc-fuse-row .cc-field");
+    assert.ok(
+        /margin-top:\s*0/.test(field),
+        "融合行里的字段必须清零 margin-top，否则两列错开 10px",
+    );
+});
+
 test("融合序号行的字段名与输入框 id 没被改动", async () => {
     const segments = await read("src/ui/segments-panel.js");
     assert.ok(segments.includes('id="cc-fuse-start"'), "起始序号 id 不能改");

@@ -1327,7 +1327,7 @@ const CSS = `
 .cc-body-meter strong{font-variant-numeric:tabular-nums;font-size:.95em}
 .cc-body-meter-note{color:var(--cc-dim);font-size:.92em;margin-left:auto;white-space:nowrap}
 .cc-fuse-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px;flex:1 1 100%}
-.cc-fuse-row .cc-field{min-width:0}
+.cc-fuse-row .cc-field{min-width:0;margin-top:0}
 .cc-fuse-row .cc-input{width:100%;min-width:0;box-sizing:border-box}
 .cc-fuse-row .cc-field span{font-size:.78em}
 .cc-preview-removed{flex:0 0 auto;max-height:46%;display:flex;flex-direction:column;border-top:1px solid color-mix(in srgb,var(--cc-border) 35%,transparent);overflow:hidden}
