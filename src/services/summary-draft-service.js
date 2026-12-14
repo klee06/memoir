@@ -299,34 +299,260 @@ function buildLocalFallbackResponse({
     };
 }
 
-function applySummaryFilters(text, rules) {
-    let result = String(text || "");
+// 结构化标签：通常是模型输出的「非正文」区块，默认建议过滤
+const SUGGEST_TAGS = new Set([
+    "thinking",
+    "think",
+    "reasoning",
+    "analysis",
+    "details",
+    "summary",
+    "comment",
+    "img-prompt",
+    "image-prompt",
+    "status",
+    "state",
+    "statusbar",
+    "panel",
+    "inner",
+    "thought",
+    "thoughts",
+    "scratchpad",
+    "cot",
+    "meta",
+    "note",
+    "notes",
+]);
 
-    for (const rule of rules) {
-        const parsedPair = parsePairedRule(rule);
-        if (parsedPair) {
+// 排版标签：正文骨架，默认不出现在扫描结果里，避免误删正文
+const LAYOUT_TAGS = new Set([
+    "p",
+    "br",
+    "span",
+    "div",
+    "b",
+    "i",
+    "u",
+    "em",
+    "strong",
+    "a",
+    "img",
+    "hr",
+    "ul",
+    "ol",
+    "li",
+    "table",
+    "thead",
+    "tbody",
+    "tr",
+    "td",
+    "th",
+    "code",
+    "pre",
+    "blockquote",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "font",
+    "small",
+    "center",
+    "sup",
+    "sub",
+    "s",
+    "strike",
+    "del",
+    "ins",
+    "mark",
+    "label",
+    "button",
+    "input",
+    "select",
+    "textarea",
+    "form",
+    "section",
+    "article",
+    "header",
+    "footer",
+    "nav",
+    "main",
+    "aside",
+    "figure",
+    "figcaption",
+    "video",
+    "audio",
+    "source",
+    "iframe",
+    "canvas",
+    "svg",
+    "path",
+]);
+
+/** 从标签写法里抽出裸标签名：</thinking> / <thinking / thinking> 都得到 thinking */
+export function tagKind(tag) {
+    const name = String(tag || "")
+        .trim()
+        .toLowerCase()
+        .replace(/^<\/?\s*/, "")
+        .replace(/[\s/>].*$/, "");
+    if (!name) {
+        return "other";
+    }
+    if (SUGGEST_TAGS.has(name)) {
+        return "suggest";
+    }
+    if (LAYOUT_TAGS.has(name)) {
+        return "layout";
+    }
+    return "other";
+}
+
+function escapeRegExp(value) {
+    return String(value || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * 扫描一段文本里出现的所有标签。
+ * 返回 [{ tag, count, paired, hasAttr, kind }]，按 建议过滤 → 其他 → 排版 排序，同类按次数降序。
+ */
+export function scanTagsFromText(text) {
+    const source = String(text || "");
+    const stats = new Map();
+    const openRe = /<([a-zA-Z\u00C0-\uFFFF][\w:.\-\u00C0-\uFFFF]*)(\s[^>]*)?\/?>/g;
+    let match;
+    while ((match = openRe.exec(source))) {
+        const tag = String(match[1] || "").toLowerCase();
+        if (!tag) {
+            continue;
+        }
+        const hasAttr = Boolean(match[2] && match[2].trim());
+        const entry = stats.get(tag) || {
+            tag,
+            count: 0,
+            paired: false,
+            hasAttr: false,
+        };
+        entry.count += 1;
+        entry.hasAttr = entry.hasAttr || hasAttr;
+        stats.set(tag, entry);
+    }
+
+    const result = [];
+    for (const entry of stats.values()) {
+        const tagName = escapeRegExp(entry.tag);
+        const closeRe = new RegExp(`</\\s*${tagName}\\s*>`, "i");
+        const blockRe = new RegExp(
+            `<\\s*${tagName}(?=[\\s/>])[^>]*>[\\s\\S]*?</\\s*${tagName}\\s*>`,
+            "gi",
+        );
+        let chars = 0;
+        for (const match of source.matchAll(blockRe)) {
+            chars += match[0].length;
+        }
+        result.push({
+            ...entry,
+            paired: closeRe.test(source),
+            chars,
+            // 这个标签包裹的内容占全文多少：占比太高说明它可能是正文外壳，删掉就空了
+            percent: source.length ? chars / source.length : 0,
+            kind: tagKind(entry.tag),
+        });
+    }
+    const rank = { suggest: 0, other: 1, layout: 2 };
+    result.sort(
+        (a, b) =>
+            rank[a.kind] - rank[b.kind] ||
+            b.count - a.count ||
+            a.tag.localeCompare(b.tag),
+    );
+    return result;
+}
+
+/** 把标签名转成过滤器认得的配对规则，如 <thinking => </thinking> */
+export function formatTagRule(tag) {
+    const name = String(tag || "")
+        .trim()
+        .toLowerCase()
+        .replace(/^<\/?/, "")
+        .replace(/\/?>$/, "")
+        .replace(/\s.*$/, "");
+    if (!name) {
+        return "";
+    }
+    return `<${name} => </${name}>`;
+}
+
+/** 未闭合时是否允许截断后续内容：思考类/注释类才允许，其他标签安全跳过 */
+function shouldTruncateUnclosed(endToken) {
+    const raw = String(endToken || "").trim();
+    if (raw === "-->") {
+        return true;
+    }
+    return tagKind(raw) === "suggest";
+}
+
+/**
+ * 把规则展开成实际匹配的 (start,end) 对。
+ * `<tag` 这种不带 `>` 的写法会同时生成 `<tag>` 和 `<tag `，既能吃到裸标签也能吃到带属性的标签，
+ * 又不会误伤 `<tagXxx>` 这类前缀相同的标签。
+ */
+function expandBoundaryPairs(startToken, endToken, truncate) {
+    const start = String(startToken || "");
+    const boundaryFriendly =
+        start.startsWith("<") &&
+        !start.startsWith("<!") &&
+        !start.includes(">") &&
+        !/\s/.test(start);
+    if (!boundaryFriendly) {
+        return [{ start, end: endToken, truncate }];
+    }
+    return [
+        { start: `${start}>`, end: endToken, truncate },
+        { start: `${start} `, end: endToken, truncate },
+    ];
+}
+
+function resolveRuleToPairs(rule) {
+    const text = String(rule || "").trim();
+    if (!text) {
+        return [];
+    }
+
+    const parsedPair = parsePairedRule(text);
+    if (parsedPair) {
+        return expandBoundaryPairs(
+            parsedPair.start,
+            parsedPair.end,
+            shouldTruncateUnclosed(parsedPair.end),
+        );
+    }
+
+    return expandKeywordRule(text).flatMap((pair) =>
+        expandBoundaryPairs(
+            pair.start,
+            pair.end,
+            shouldTruncateUnclosed(pair.end),
+        ),
+    );
+}
+
+/**
+ * 内容过滤：只处理标签对，不再做纯文本替换。
+ * 认不出来的规则会被直接忽略——宁可少删，也不会误删正文。
+ */
+export function applySummaryFilters(text, rules) {
+    let result = String(text || "");
+    for (const rule of Array.isArray(rules) ? rules : []) {
+        for (const pair of resolveRuleToPairs(rule)) {
             result = removePairedBlocks(
                 result,
-                parsedPair.start,
-                parsedPair.end,
+                pair.start,
+                pair.end,
+                pair.truncate,
             );
-            continue;
         }
-
-        const fragment = String(rule || "").trim();
-        if (!fragment) {
-            continue;
-        }
-
-        const keywordPairRules = expandKeywordRule(fragment);
-        if (keywordPairRules.length) {
-            for (const pair of keywordPairRules) {
-                result = removePairedBlocks(result, pair.start, pair.end);
-            }
-            continue;
-        }
-
-        result = result.split(fragment).join("");
     }
     return result.trim();
 }
@@ -370,8 +596,8 @@ function expandKeywordRule(rule) {
 
     if (keyword === "think") {
         return [
-            { start: "<think>", end: "</think>" },
-            { start: "<thinking>", end: "</thinking>" },
+            { start: "<think", end: "</think>" },
+            { start: "<thinking", end: "</thinking>" },
         ];
     }
 
@@ -380,31 +606,45 @@ function expandKeywordRule(rule) {
     }
 
     if (/^[a-z0-9_-]+$/i.test(keyword)) {
-        return [{ start: `<${keyword}>`, end: `</${keyword}>` }];
+        return [{ start: `<${keyword}`, end: `</${keyword}>` }];
     }
 
     return [];
 }
 
-function removePairedBlocks(text, startToken, endToken) {
+function removePairedBlocks(text, startToken, endToken, truncateIfUnclosed = false) {
     let result = String(text || "");
     if (!startToken || !endToken) {
         return result;
     }
 
+    // 标签大小写不敏感：<Thinking> 和 <thinking> 都要能吃到
+    const ignoreCase =
+        startToken.startsWith("<") || endToken.startsWith("</");
+    const startNeedle = ignoreCase ? startToken.toLowerCase() : startToken;
+    const endNeedle = ignoreCase ? endToken.toLowerCase() : endToken;
+
     while (true) {
-        const start = result.indexOf(startToken);
+        const haystack = ignoreCase ? result.toLowerCase() : result;
+        const start = haystack.indexOf(startNeedle);
         if (start === -1) {
             break;
         }
 
-        const end = result.indexOf(endToken, start + startToken.length);
+        const end = haystack.indexOf(
+            endNeedle,
+            start + startNeedle.length,
+        );
         if (end === -1) {
-            result = result.slice(0, start);
+            // 只有思考类/注释类才允许「未闭合就砍掉后面全部」。
+            // 普通标签找不到闭合就原地放弃，避免误伤正文。
+            if (truncateIfUnclosed) {
+                result = result.slice(0, start);
+            }
             break;
         }
 
-        result = result.slice(0, start) + result.slice(end + endToken.length);
+        result = result.slice(0, start) + result.slice(end + endNeedle.length);
     }
 
     return result;

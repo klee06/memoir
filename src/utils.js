@@ -76,6 +76,92 @@ export function stripSummaryHeaderLines(body) {
     return lines.slice(index).join("\n").trim();
 }
 
+// toast 语义色：深色底用亮一档，浅色底用压深一档，两种背景下都够对比
+const TOAST_ACCENT = {
+    info: { dark: "#3b82f6", light: "#2563eb" },
+    warning: { dark: "#f59e0b", light: "#d97706" },
+    error: { dark: "#ef4444", light: "#dc2626" },
+    success: { dark: "#22c55e", light: "#16a34a" },
+};
+
+function toastPalette(type) {
+    if (type === "warning" || type === "error" || type === "success") {
+        return type;
+    }
+    return "info";
+}
+
+/**
+ * 过滤 SillyTavern 的 proxies 列表：第一项恒为 { name: "None", url: "" } 占位，
+ * 还有可能混进空项。返回 [{ proxy, index }]，index 保留原始位置供回填使用。
+ */
+export function filterStProxies(proxies) {
+    return (Array.isArray(proxies) ? proxies : [])
+        .map((proxy, index) => ({ proxy, index }))
+        .filter(({ proxy }) => {
+            const name = String(proxy?.name || "").trim();
+            const url = String(proxy?.url || "").trim();
+            if (!name && !url) {
+                return false;
+            }
+            return name.toLowerCase() !== "none";
+        });
+}
+
+/** 从 #hex / rgb() / rgba() 里取感知亮度（0-1），解析不出来返回 null */
+export function colorLuminance(raw) {
+    const text = String(raw || "").trim();
+    if (!text) {
+        return null;
+    }
+    const hex = text.match(/^#([0-9a-f]{3,8})$/i);
+    if (hex) {
+        let value = hex[1];
+        if (value.length === 3) {
+            value = value
+                .split("")
+                .map((ch) => ch + ch)
+                .join("");
+        }
+        if (value.length >= 6) {
+            const r = Number.parseInt(value.slice(0, 2), 16);
+            const g = Number.parseInt(value.slice(2, 4), 16);
+            const b = Number.parseInt(value.slice(4, 6), 16);
+            if ([r, g, b].every((n) => Number.isFinite(n))) {
+                return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+            }
+        }
+        return null;
+    }
+    const rgb = text.match(/rgba?\(([^)]+)\)/i);
+    if (rgb) {
+        const parts = rgb[1]
+            .split(/[\s,/]+/)
+            .map((item) => Number.parseFloat(item))
+            .filter((n) => Number.isFinite(n));
+        if (parts.length >= 3) {
+            const [r, g, b] = parts;
+            return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+        }
+    }
+    return null;
+}
+
+/** 酒馆当前是深色还是浅色主题：正文色偏亮说明是深色主题 */
+export function isTavernDarkTheme() {
+    try {
+        const styles = globalThis.getComputedStyle?.(document.documentElement);
+        const bodyColor = styles?.getPropertyValue?.("--SmartThemeBodyColor");
+        const luminance = colorLuminance(bodyColor);
+        if (luminance !== null) {
+            return luminance > 0.55;
+        }
+    } catch {
+        // 读不到主题变量就按酒馆默认的深色走
+    }
+    return true;
+}
+
 /**
  * Show a toast notification via SillyTavern's toastr.
  */
@@ -84,11 +170,9 @@ export function notify(type, message) {
     const toast = document.createElement("div");
     toast.className = "memoir-custom-toast";
 
-    // 根据类型设置颜色
-    let bgColor = "#3b82f6"; // 默认蓝
-    if (type === "warning") bgColor = "#f59e0b"; // 黄
-    if (type === "error") bgColor = "#ef4444"; // 红
-    if (type === "success") bgColor = "#22c55e"; // 绿
+    const dark = isTavernDarkTheme();
+    const accentKey = toastPalette(type);
+    const accent = dark ? TOAST_ACCENT[accentKey].dark : TOAST_ACCENT[accentKey].light;
 
     // 手机端单独一套尺寸：15px 在窄屏上太大，内边距也会把短句撑成胖块
     const isMobile =
@@ -108,12 +192,14 @@ export function notify(type, message) {
         display: flex;
         align-items: stretch;
         gap: 8px;
-        background: rgba(24, 26, 32, 0.94);
-        color: #f2f4f8;
+        background: ${dark ? "rgba(24, 26, 32, 0.94)" : "rgba(255, 255, 255, 0.97)"};
+        color: ${dark ? "#f2f4f8" : "#1f2328"};
         padding: ${padding};
         border-radius: ${radius}px;
-        border: 1px solid rgba(255, 255, 255, 0.08);
-        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
+        border: 1px solid ${dark ? "rgba(255, 255, 255, 0.08)" : "rgba(0, 0, 0, 0.08)"};
+        box-shadow: ${dark ? "0 8px 24px rgba(0, 0, 0, 0.32)" : "0 8px 24px rgba(0, 0, 0, 0.12)"};
+        backdrop-filter: blur(8px);
+        -webkit-backdrop-filter: blur(8px);
         font-family: inherit;
         font-size: ${fontSize}px;
         line-height: 1.5;
@@ -123,7 +209,7 @@ export function notify(type, message) {
         transition: opacity 0.4s;
     `;
     // 左侧色条代替整块底色，长文案也不会糊成一片
-    toast.innerHTML = `<span style="flex:0 0 3px;border-radius:2px;background:${bgColor}"></span><span style="flex:1;min-width:0">${message}</span>`;
+    toast.innerHTML = `<span style="flex:0 0 3px;border-radius:2px;background:${accent}"></span><span style="flex:1;min-width:0">${message}</span>`;
 
     // 挂载并强行置顶
     const dialog = document.getElementById("cc-overlay");

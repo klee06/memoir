@@ -1,6 +1,6 @@
 import { SETTINGS_MOUNT_SELECTOR } from "../constants.js";
 import { t } from "../i18n.js";
-import { normalizeNonNegativeInteger, notify } from "../utils.js";
+import { normalizeNonNegativeInteger, notify, filterStProxies } from "../utils.js";
 import {
     applyApiProfile,
     deleteCurrentApiProfile,
@@ -34,6 +34,7 @@ import { bindDraftPanel, fillSuggestedDraftRange } from "./draft-panel.js";
 import { isCharacterLayerAvailable, syncInjectionPrompt } from "../services/injection-service.js";
 import { refreshInjectionDepthControl } from "./injection-depth-control.js";
 import { openPanel, setTriggerVisible } from "./panel.js";
+import { refreshFilterRules } from "./filter-rules-ui.js";
 
 let mounted = false;
 const promptEditorState = {
@@ -131,6 +132,19 @@ function refreshProviderUi() {
     if (fields) {
         fields.hidden = shared;
     }
+    // 走酒馆主 API 时，选「API 配置」没有任何意义，而且旧逻辑会顺手切通道，
+    // 所以这里整块收起，改成一行只读的当前连接信息。
+    const profileField = document.getElementById("cc-api-profile-field");
+    if (profileField) {
+        profileField.hidden = shared;
+    }
+    const readout = document.getElementById("cc-st-api-readout");
+    if (readout) {
+        readout.hidden = !shared;
+        if (shared) {
+            void renderStApiReadout();
+        }
+    }
     const modeHint = document.getElementById("cc-provider-mode-hint");
     if (modeHint) {
         modeHint.textContent = shared
@@ -153,6 +167,94 @@ function refreshProviderUi() {
     }
 }
 
+const ST_SOURCE_LABELS = {
+    openai: "OpenAI",
+    claude: "Claude",
+    google: "Google AI Studio",
+    makersuite: "Google AI Studio",
+    vertexai: "Vertex AI",
+    openrouter: "OpenRouter",
+    mistralai: "Mistral",
+    cohere: "Cohere",
+    perplexity: "Perplexity",
+    groq: "Groq",
+    deepseek: "DeepSeek",
+    xai: "xAI",
+    custom: "自定义（OpenAI 兼容）",
+    ai21: "AI21",
+    nlpcloud: "NLP Cloud",
+    fireworks: "Fireworks",
+    together: "Together",
+    infermatic: "Infermatic",
+    dreamgen: "DreamGen",
+    electronhub: "Electron Hub",
+    pollinations: "Pollinations",
+    moonshot: "Moonshot",
+    minimax: "MiniMax",
+    siliconflow: "SiliconFlow",
+    zai: "Z.AI",
+};
+
+let stReadoutToken = 0;
+
+/** 读酒馆当前的连接来源和模型，读不到就降级成一句「跟随酒馆当前设置」 */
+async function renderStApiReadout() {
+    const box = document.getElementById("cc-st-api-readout");
+    if (!box) {
+        return;
+    }
+    const token = (stReadoutToken += 1);
+    let source = "";
+    let model = "";
+    try {
+        const mod = await import("/scripts/openai.js");
+        source = String(mod?.chat_completion_source || "");
+        try {
+            model =
+                typeof mod?.getChatCompletionModel === "function"
+                    ? String(mod.getChatCompletionModel() || "")
+                    : "";
+        } catch {
+            model = "";
+        }
+        if (!model) {
+            model = String(
+                (source === "custom" ? mod?.custom_model : mod?.openai_model) ||
+                    "",
+            );
+        }
+    } catch {
+        source = "";
+    }
+    if (token !== stReadoutToken) {
+        return;
+    }
+
+    box.textContent = "";
+    const title = document.createElement("b");
+    title.textContent = t("settings.stApiReadoutTitle");
+    box.appendChild(title);
+
+    const sourceLabel = source
+        ? ST_SOURCE_LABELS[source] || source
+        : t("settings.stApiReadoutUnknown");
+    const sourceEl = document.createElement("span");
+    sourceEl.textContent = sourceLabel;
+    box.append(separator(), sourceEl);
+
+    if (model) {
+        const modelEl = document.createElement("code");
+        modelEl.textContent = model;
+        box.append(separator(), modelEl);
+    }
+}
+
+function separator() {
+    const dot = document.createElement("span");
+    dot.textContent = "·";
+    return dot;
+}
+
 /**
  * 把酒馆「反向代理预设」列出来，选中就回填地址/密钥/名称。
  * 读不到（版本差异、没装、无预设）就整块隐藏，绝不影响原有手填流程。
@@ -170,26 +272,35 @@ async function populateStProxyOptions() {
     } catch {
         proxies = [];
     }
-    if (!proxies.length) {
-        select.hidden = true;
+
+    // 酒馆的 proxies 第一项恒为 { name: "None", url: "" } 占位，它不是用户的预设，
+    // 直接滤掉，否则下拉里会出现「不导入 / None」两个等价项。
+    const usable = filterStProxies(proxies);
+
+    select.hidden = false;
+    if (hint) {
+        hint.hidden = false;
+    }
+
+    if (!usable.length) {
+        // 没装插件时不隐藏这一块，改成明确告诉用户缺什么
+        select.disabled = true;
+        select.innerHTML = `<option value="">${t("settings.apiStProxyMissing")}</option>`;
         if (hint) {
-            hint.hidden = true;
+            hint.textContent = t("settings.apiStProxyMissingHint");
         }
         return;
     }
+
+    select.disabled = false;
     select.innerHTML = `<option value="">${t("settings.apiStProxyNone")}</option>`;
-    proxies.forEach((proxy, index) => {
-        if (!proxy?.url && !proxy?.name) {
-            return;
-        }
+    usable.forEach(({ proxy, index }) => {
         select.insertAdjacentHTML(
             "beforeend",
             `<option value="${index}">${escapeHtml(proxy.name || proxy.url || `#${index + 1}`)}</option>`,
         );
     });
-    select.hidden = false;
     if (hint) {
-        hint.hidden = false;
         hint.textContent = t("settings.apiStProxyHint");
     }
 }
@@ -248,6 +359,7 @@ function fillForm() {
             ? settings.summaryFilterFragments.join("\n")
             : "",
     );
+    refreshFilterRules();
     setPromptEditorBaseline(promptProfile);
     refreshPromptEditorUi();
 }
