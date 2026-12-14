@@ -233,14 +233,6 @@ function workspacePage() {
         <div id="cc-automation-reason" class="cc-hint"></div>
         <div class="cc-actions"><button id="cc-automation-pause" class="cc-btn">${t("automation.pause")}</button><button id="cc-automation-resume" class="cc-btn">${t("automation.resume")}</button><button id="cc-automation-recover" class="cc-btn">${t("automation.recover")}</button><button id="cc-automation-undo" class="cc-btn">${t("automation.undo")}</button></div>
     </div>
-    <div class="cc-group cc-group-collapsed" data-cc-group="manual">
-        <button type="button" class="cc-group-head" aria-expanded="false"><span class="cc-group-name">${t("workspace.manualGroup")}</span><i class="fa-solid fa-chevron-down cc-group-chevron"></i></button>
-        <div class="cc-group-body">
-    <div class="cc-card"><div class="cc-g3">
-        <label class="cc-field"><span>${t("workspace.rangeStart")}</span><input id="cc-range-start" class="cc-input" type="number" min="1" step="1"></label>
-        <label class="cc-field"><span>${t("workspace.rangeEnd")}</span><input id="cc-range-end" class="cc-input" type="number" min="1" step="1"></label>
-        <label class="cc-field"><span>${t("workspace.defaultRangeSize")}</span><input id="cc-default-range-size" class="cc-input" type="number" min="1" max="200" step="1"></label>
-    </div><div class="cc-hint">${t("workspace.rangeHint")}</div></div>
     <div class="cc-card cc-collapsible cc-collapsed cc-filter" id="cc-filter-card">
         <div class="cc-card-head cc-collapse-toggle">
             <strong>${t("workspace.filterFragments")}</strong>
@@ -275,8 +267,20 @@ function workspacePage() {
             <details class="cc-manual"><summary>${t("workspace.ruleManual")}</summary><textarea id="cc-summary-filter-fragments" class="cc-textarea" rows="3" placeholder="${t("workspace.filterFragmentsPlaceholder")}"></textarea></details>
         </div>
     </div>
-    <div class="cc-actions"><button id="cc-fill-next-range" class="cc-btn">${t("workspace.fillRange")}</button><button id="cc-generate-draft" class="cc-btn">${t("workspace.generateDraft")}</button><button id="cc-approve-draft" class="cc-btn">${t("workspace.approveDraft")}</button><button id="cc-reject-draft" class="cc-btn">${t("workspace.rejectDraft")}</button><button id="cc-save-settings" class="cc-btn">${t("workspace.saveSettings")}</button></div>
+    <div class="cc-group cc-group-collapsed" data-cc-group="manual">
+        <button type="button" class="cc-group-head" aria-expanded="false"><span class="cc-group-name">${t("workspace.manualGroup")}</span><i class="fa-solid fa-chevron-down cc-group-chevron"></i></button>
+        <div class="cc-group-body">
+    <div class="cc-card"><div class="cc-g3">
+        <label class="cc-field"><span>${t("workspace.rangeStart")}</span><input id="cc-range-start" class="cc-input" type="number" min="1" step="1"></label>
+        <label class="cc-field"><span>${t("workspace.rangeEnd")}</span><input id="cc-range-end" class="cc-input" type="number" min="1" step="1"></label>
+        <label class="cc-field"><span>${t("workspace.defaultRangeSize")}</span><input id="cc-default-range-size" class="cc-input" type="number" min="1" max="200" step="1"></label>
+    </div><div class="cc-hint">${t("workspace.rangeHint")}</div></div>
+    <div class="cc-actions"><button id="cc-fill-next-range" class="cc-btn">${t("workspace.fillRange")}</button><button id="cc-generate-draft" class="cc-btn">${t("workspace.generateDraft")}</button><button id="cc-save-settings" class="cc-btn">${t("workspace.saveSettings")}</button></div>
         </div>
+    </div>
+    <div class="cc-actions cc-review-actions" id="cc-review-actions" hidden>
+        <button id="cc-approve-draft" class="cc-btn">${t("workspace.approveDraft")}</button>
+        <button id="cc-reject-draft" class="cc-btn">${t("workspace.rejectDraft")}</button>
     </div>
     <div class="cc-card cc-pre" id="cc-draft-preview">${t("workspace.noDraft")}</div>
 </section>`;
@@ -1197,6 +1201,11 @@ const CSS = `
 
 /* Buttons — force horizontal text */
 .cc-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+/* 草稿审核条独立在折叠组外：两个按钮等分宽度，手机上更好按 */
+.cc-review-actions .cc-btn{flex:1;min-height:40px}
+/* 审核条属于下面那张草稿预览：跟手动操作组拉开，跟预览卡贴近 */
+.cc-page[data-cc-page="workspace"]>.cc-review-actions{margin-top:14px}
+.cc-page[data-cc-page="workspace"]>.cc-review-actions+.cc-card{margin-top:10px}
 .cc-action-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 .cc-btn{writing-mode:horizontal-tb!important;text-orientation:mixed!important;white-space:nowrap!important;word-break:keep-all!important;border:1px solid color-mix(in srgb,var(--cc-border) 50%,transparent);border-radius:12px;background:color-mix(in srgb,var(--cc-field) 90%,transparent);color:var(--cc-text);min-height:40px;padding:8px 16px;font-size:13px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;transition:filter .12s}
 .cc-btn:hover{filter:brightness(1.15)}.cc-btn:active{filter:brightness(.9)}.cc-btn:disabled{opacity:.4;cursor:default}
@@ -1260,6 +1269,8 @@ const CSS = `
 .cc-dash-badge:empty{display:none}
 .cc-dash-chip{font-size:11px;color:var(--cc-dim);border:1px solid color-mix(in srgb,var(--cc-border) 55%,transparent);border-radius:999px;padding:2px 9px;white-space:nowrap;flex-shrink:0}
 .cc-filter .cc-card-head{margin-bottom:0}
+/* 内容过滤已经搬出「手动操作」组，这一条原来靠 .cc-group 的规则，现在自己补 */
+.cc-filter:not(.cc-collapsed) .cc-card-head{margin-bottom:8px}
 .cc-filter-head-right{display:inline-flex;align-items:center;gap:8px;flex-shrink:0}
 .cc-scan{margin-top:10px;padding:10px;border-radius:12px;border:1px dashed color-mix(in srgb,var(--cc-border) 55%,transparent);background:color-mix(in srgb,var(--cc-field) 35%,transparent)}
 .cc-scan-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}

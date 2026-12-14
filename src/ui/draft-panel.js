@@ -269,6 +269,16 @@ export function fillSuggestedDraftRange() {
     }
 }
 
+/**
+ * 审核条（确认采用 / 丢弃重来）只在真有草稿时出现。
+ * 没草稿时点它们只会得到「没有待审草稿」，藏起来更干净；
+ * 自动化产生待审草稿时它同样会出现，所以不需要展开「手动操作」。
+ */
+function syncReviewBar(visible) {
+    const bar = document.getElementById("cc-review-actions");
+    if (bar) bar.hidden = !visible;
+}
+
 export function renderCurrentDraft() {
     // 刚采纳完：别让异步刷新把采纳结果盖成旧草稿
     if (previewLocked) {
@@ -286,9 +296,11 @@ export function renderCurrentDraft() {
     }
     if (!draft) {
         preview.textContent = t("workspace.noDraft");
+        syncReviewBar(false);
         return;
     }
     currentDraftId = draft.id;
+    syncReviewBar(true);
     renderDraftPreview(draft);
 }
 
@@ -324,6 +336,8 @@ function renderDraftPreview(draft) {
 function renderApprovedSummaryPreview(cumulativeSummary, survivor = null) {
     const preview = document.getElementById("cc-draft-preview");
     if (!preview) return;
+    // 已经采纳了，没有可审的东西，审核条跟着收起来
+    syncReviewBar(false);
 
     const lines = [
         `【${t("draft.archiveBody")}】`,
