@@ -1169,8 +1169,9 @@ const CSS = `
 
 /* Collapsible cards */
 .cc-collapse-toggle{cursor:pointer;user-select:none}
-.cc-collapse-icon{font-size:11px;color:var(--cc-dim);transition:transform .2s}
-.cc-collapsible.cc-collapsed .cc-collapse-icon{transform:rotate(-90deg)}
+/* 卡片箭头跟折叠组箭头统一：收起朝下、展开朝上 */
+.cc-collapse-icon{font-size:11px;color:var(--cc-dim);transition:transform .2s;transform:rotate(180deg)}
+.cc-collapsible.cc-collapsed .cc-collapse-icon{transform:rotate(0deg)}
 .cc-collapsible.cc-collapsed .cc-collapse-body{display:none}
 
 /* Patch description */
@@ -1271,6 +1272,9 @@ const CSS = `
 .cc-filter .cc-card-head{margin-bottom:0}
 /* 内容过滤已经搬出「手动操作」组，这一条原来靠 .cc-group 的规则，现在自己补 */
 .cc-filter:not(.cc-collapsed) .cc-card-head{margin-bottom:8px}
+/* 顶层折叠卡的标题也带一条黄竖条，跟折叠组的 .cc-group-name 对齐 */
+.cc-page[data-cc-page="workspace"]>.cc-filter>.cc-card-head strong::before,
+.cc-page[data-cc-page="settings"]>.cc-card>.cc-card-head strong::before{content:"";display:inline-block;width:3px;height:13px;border-radius:2px;background:var(--cc-accent);opacity:.85;margin-right:8px;vertical-align:-1px}
 .cc-filter-head-right{display:inline-flex;align-items:center;gap:8px;flex-shrink:0}
 .cc-scan{margin-top:10px;padding:10px;border-radius:12px;border:1px dashed color-mix(in srgb,var(--cc-border) 55%,transparent);background:color-mix(in srgb,var(--cc-field) 35%,transparent)}
 .cc-scan-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
