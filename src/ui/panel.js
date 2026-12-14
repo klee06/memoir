@@ -225,7 +225,7 @@ function workspacePage() {
     return `<section class="cc-page active" data-cc-page="workspace">
     <div class="cc-card cc-dash" id="cc-automation-status" aria-live="polite">
         <div class="cc-dash-head">
-            <div class="cc-dash-title"><strong>${t("automation.title")}</strong><span id="cc-automation-state" class="cc-dash-badge"></span></div>
+            <div class="cc-dash-title"><strong>${t("automation.workbenchTitle")}</strong><span id="cc-automation-state" class="cc-dash-badge"></span></div>
             <span id="cc-automation-chip" class="cc-dash-chip"></span>
         </div>
         <div id="cc-automation-next" class="cc-dash-next"></div>
@@ -241,7 +241,28 @@ function workspacePage() {
         <label class="cc-field"><span>${t("workspace.rangeEnd")}</span><input id="cc-range-end" class="cc-input" type="number" min="1" step="1"></label>
         <label class="cc-field"><span>${t("workspace.defaultRangeSize")}</span><input id="cc-default-range-size" class="cc-input" type="number" min="1" max="200" step="1"></label>
     </div><div class="cc-hint">${t("workspace.rangeHint")}</div></div>
-    <div class="cc-card cc-filter" id="cc-filter-card"><div class="cc-card-head"><strong>${t("workspace.filterFragments")}</strong><span class="cc-dash-chip" id="cc-filter-count"></span></div><div class="cc-hint">${t("workspace.filterOnlyTagsHint")}</div><div class="cc-scan"><div class="cc-scan-head"><label class="cc-scan-range"><span>${t("workspace.scanRange")}</span><input id="cc-scan-count" class="cc-input" type="number" min="1" max="50" step="1" value="1"></label><div class="cc-scan-quick" id="cc-scan-quick"><button type="button" class="cc-pill" data-scan-quick="1">1</button><button type="button" class="cc-pill" data-scan-quick="3">3</button><button type="button" class="cc-pill" data-scan-quick="5">5</button></div></div><div class="cc-actions"><button id="cc-scan-preview" class="cc-btn cc-btn-sm" type="button">${t("workspace.scanPreview")}</button><button id="cc-scan-run" class="cc-btn cc-btn-sm" type="button">${t("workspace.scanRun")}</button></div><div id="cc-scan-preview-box" class="cc-scan-preview" hidden></div><div id="cc-scan-result" hidden></div></div><div class="cc-rule-search" id="cc-rule-search-wrap" hidden><input id="cc-rule-search" class="cc-input" type="search" placeholder="${t("workspace.ruleSearch")}"></div><div class="cc-rule-list" id="cc-rule-list"></div><div class="cc-hint" id="cc-rule-empty" hidden>${t("workspace.ruleEmpty")}</div><details class="cc-manual"><summary>${t("workspace.ruleManual")}</summary><textarea id="cc-summary-filter-fragments" class="cc-textarea" rows="3" placeholder="${t("workspace.filterFragmentsPlaceholder")}"></textarea></details></div>
+    <div class="cc-card cc-collapsible cc-collapsed cc-filter" id="cc-filter-card">
+        <div class="cc-card-head cc-collapse-toggle">
+            <strong>${t("workspace.filterFragments")}</strong>
+            <span class="cc-filter-head-right"><span class="cc-dash-chip" id="cc-filter-count"></span><i class="fa-solid fa-chevron-down cc-collapse-icon"></i></span>
+        </div>
+        <div class="cc-collapse-body">
+            <div class="cc-hint">${t("workspace.filterOnlyTagsHint")}</div>
+            <div class="cc-scan">
+                <div class="cc-scan-head">
+                    <div class="cc-scan-quick" id="cc-scan-quick"><button type="button" class="cc-pill" data-scan-quick="1">1</button><button type="button" class="cc-pill" data-scan-quick="3">3</button><button type="button" class="cc-pill" data-scan-quick="5">5</button></div>
+                    <input id="cc-scan-count" class="cc-input cc-scan-count" type="number" min="1" max="50" step="1" value="1" title="${t("workspace.scanRange")}" aria-label="${t("workspace.scanRange")}">
+                    <div class="cc-scan-actions"><button id="cc-scan-preview" class="cc-btn cc-btn-sm" type="button">${t("workspace.scanPreview")}</button><button id="cc-scan-run" class="cc-btn cc-btn-sm" type="button">${t("workspace.scanRun")}</button></div>
+                </div>
+                <div id="cc-scan-preview-box" class="cc-scan-preview" role="button" tabindex="0" hidden></div>
+                <div id="cc-scan-result" hidden></div>
+            </div>
+            <div class="cc-rule-search" id="cc-rule-search-wrap" hidden><input id="cc-rule-search" class="cc-input" type="search" placeholder="${t("workspace.ruleSearch")}"></div>
+            <div class="cc-rule-list" id="cc-rule-list"></div>
+            <div class="cc-hint" id="cc-rule-empty" hidden>${t("workspace.ruleEmpty")}</div>
+            <details class="cc-manual"><summary>${t("workspace.ruleManual")}</summary><textarea id="cc-summary-filter-fragments" class="cc-textarea" rows="3" placeholder="${t("workspace.filterFragmentsPlaceholder")}"></textarea></details>
+        </div>
+    </div>
     <div class="cc-actions"><button id="cc-fill-next-range" class="cc-btn">${t("workspace.fillRange")}</button><button id="cc-generate-draft" class="cc-btn">${t("workspace.generateDraft")}</button><button id="cc-approve-draft" class="cc-btn">${t("workspace.approveDraft")}</button><button id="cc-reject-draft" class="cc-btn">${t("workspace.rejectDraft")}</button><button id="cc-save-settings" class="cc-btn">${t("workspace.saveSettings")}</button></div>
         </div>
     </div>
@@ -251,51 +272,7 @@ function workspacePage() {
 function summaryPage() {
     return `<section class="cc-page" data-cc-page="summary">
     <div id="cc-status-box" class="cc-card"></div>
-    <div class="cc-card cc-collapsible cc-collapsed">
-        <div class="cc-card-head cc-collapse-toggle"><strong>${t("inject.title")}</strong><i class="fa-solid fa-chevron-down cc-collapse-icon"></i></div>
-        <div class="cc-collapse-body">
-        <div class="cc-hint">${t("inject.strategyDesc")}</div>
-        <div class="cc-inject-row">
-            <label class="cc-field-row"><input id="cc-auto-inject" type="checkbox"><span>${t("inject.enable")}</span></label>
-            <div class="cc-hint" style="margin:0;padding-left:26px">${t("inject.enableDesc")}</div>
-        </div>
-        <div class="cc-g2" style="margin-top:12px">
-            <label class="cc-field"><span>${t("inject.position")}</span>
-                <select id="cc-inject-position" class="cc-input">
-                    <option value="2">${t("inject.positionBefore")}</option>
-                    <option value="0">${t("inject.positionAfter")}</option>
-                    <option value="1">${t("inject.positionChat")}</option>
-                </select>
-                <div class="cc-hint" id="cc-inject-position-hint"></div>
-                <div class="cc-hint cc-warning" id="cc-inject-position-unsupported" hidden></div>
-            </label>
-            <label class="cc-field"><span>${t("inject.role")}</span>
-                <select id="cc-inject-role" class="cc-input">
-                    <option value="0">${t("inject.roleSystem")}</option>
-                    <option value="1">${t("inject.roleUser")}</option>
-                    <option value="2">${t("inject.roleAssistant")}</option>
-                </select>
-            </label>
-        </div>
-        <div class="cc-g2" style="margin-top:10px">
-            <label class="cc-field"><span>${t("inject.depth")}</span>
-                <select id="cc-inject-depth-mode" class="cc-input">
-                    <option value="manual">${t("inject.depthModeManual")}</option>
-                    <option value="auto">${t("inject.depthModeAuto")}</option>
-                </select>
-                <input id="cc-inject-depth" class="cc-input" type="number" min="0" max="999" step="1">
-                <div class="cc-hint">${t("inject.depthDesc")}</div>
-                <div class="cc-hint cc-warning" id="cc-inject-depth-auto-note" hidden></div>
-                <div class="cc-hint" id="cc-inject-depth-floor-hint" hidden></div>
-            </label>
-            <label class="cc-field"><span>${t("inject.wrapTag")}</span>
-                <input id="cc-inject-wrap-tag" class="cc-input" type="text" placeholder="${t("inject.wrapTagPlaceholder")}">
-                <div class="cc-hint">${t("inject.wrapTagDesc")}</div>
-            </label>
-        </div>
-        <div class="cc-inject-note">${t("inject.attentionNote")}</div>
-        </div>
-    </div>
+    <div id="cc-inject-status" class="cc-inject-status" hidden></div>
     <div id="cc-segment-list">${t("segments.empty")}</div>
 </section>`;
 }
@@ -314,7 +291,7 @@ function settingsPage() {
     return `<section class="cc-page" data-cc-page="settings">
     <div class="cc-card cc-collapsible" id="cc-automation-settings">
         <div class="cc-card-head cc-automation-heading">
-            <div class="cc-automation-title"><strong>${t("automation.title")}</strong><button type="button" id="cc-automation-help" class="cc-btn cc-btn-sm" aria-haspopup="dialog">${t("automation.help.button")}</button></div>
+            <div class="cc-automation-title"><strong>${t("automation.settingsTitle")}</strong><button type="button" id="cc-automation-help" class="cc-btn cc-btn-sm" aria-haspopup="dialog">${t("automation.help.button")}</button></div>
             <button type="button" id="cc-automation-toggle" class="cc-collapse-toggle" aria-label="${t("automation.toggleLabel")}" aria-expanded="true" aria-controls="cc-automation-body"><i class="fa-solid fa-chevron-down cc-collapse-icon"></i></button>
         </div>
         <div class="cc-collapse-body" id="cc-automation-body">
@@ -451,6 +428,51 @@ function settingsPage() {
         </div>
         </div>
     </div>
+    <div class="cc-card cc-collapsible cc-collapsed" id="cc-inject-card">
+        <div class="cc-card-head cc-collapse-toggle"><strong>${t("inject.title")}</strong><i class="fa-solid fa-chevron-down cc-collapse-icon"></i></div>
+        <div class="cc-collapse-body">
+        <div class="cc-hint">${t("inject.strategyDesc")}</div>
+        <div class="cc-inject-row">
+            <label class="cc-field-row"><input id="cc-auto-inject" type="checkbox"><span>${t("inject.enable")}</span></label>
+            <div class="cc-hint" style="margin:0;padding-left:26px">${t("inject.enableDesc")}</div>
+        </div>
+        <div class="cc-g2" style="margin-top:12px">
+            <label class="cc-field"><span>${t("inject.position")}</span>
+                <select id="cc-inject-position" class="cc-input">
+                    <option value="2">${t("inject.positionBefore")}</option>
+                    <option value="0">${t("inject.positionAfter")}</option>
+                    <option value="1">${t("inject.positionChat")}</option>
+                </select>
+                <div class="cc-hint" id="cc-inject-position-hint"></div>
+                <div class="cc-hint cc-warning" id="cc-inject-position-unsupported" hidden></div>
+            </label>
+            <label class="cc-field"><span>${t("inject.role")}</span>
+                <select id="cc-inject-role" class="cc-input">
+                    <option value="0">${t("inject.roleSystem")}</option>
+                    <option value="1">${t("inject.roleUser")}</option>
+                    <option value="2">${t("inject.roleAssistant")}</option>
+                </select>
+            </label>
+        </div>
+        <div class="cc-g2" style="margin-top:10px">
+            <label class="cc-field"><span>${t("inject.depth")}</span>
+                <select id="cc-inject-depth-mode" class="cc-input">
+                    <option value="manual">${t("inject.depthModeManual")}</option>
+                    <option value="auto">${t("inject.depthModeAuto")}</option>
+                </select>
+                <input id="cc-inject-depth" class="cc-input" type="number" min="0" max="999" step="1">
+                <div class="cc-hint">${t("inject.depthDesc")}</div>
+                <div class="cc-hint cc-warning" id="cc-inject-depth-auto-note" hidden></div>
+                <div class="cc-hint" id="cc-inject-depth-floor-hint" hidden></div>
+            </label>
+            <label class="cc-field"><span>${t("inject.wrapTag")}</span>
+                <input id="cc-inject-wrap-tag" class="cc-input" type="text" placeholder="${t("inject.wrapTagPlaceholder")}">
+                <div class="cc-hint">${t("inject.wrapTagDesc")}</div>
+            </label>
+        </div>
+        <div class="cc-inject-note">${t("inject.attentionNote")}</div>
+        </div>
+    </div>
     </div>
     </div>
     <div class="cc-card cc-collapsible cc-collapsed">
@@ -489,6 +511,7 @@ function bindPanelChrome() {
                 .querySelector(`.cc-page[data-cc-page="${tgt}"]`)
                 ?.classList.add("active");
             if (tgt === "settings") renderRequestLog();
+            if (tgt === "summary") renderInjectStatus();
         });
     });
     document.querySelectorAll(".cc-theme-btn").forEach((btn) => {
@@ -520,6 +543,10 @@ function bindPanelChrome() {
     setTimeout(updateStylePatchDesc, 100);
     bindRequestLog();
     bindFilterRulesUi();
+    document
+        .getElementById("cc-inject-status")
+        ?.addEventListener("click", jumpToInjectCard);
+    renderInjectStatus();
     document
         .getElementById("cc-fetch-models")
         ?.addEventListener("click", async () => {
@@ -603,6 +630,85 @@ function bindRequestLog() {
             renderRequestLog();
         });
     renderRequestLog();
+}
+
+/* ===== Injection status line (summary page) ===== */
+function renderInjectStatus() {
+    const box = document.getElementById("cc-inject-status");
+    if (!box) return;
+    const settings = getSettings() || {};
+    const enabled = settings.autoInjectApproved !== false;
+    const position = String(settings.injectionPosition ?? 0);
+    const role = String(settings.injectionRole ?? 0);
+    const depthMode = settings.injectionDepthMode || "manual";
+    const depth = settings.injectionDepth ?? 1;
+
+    box.hidden = false;
+    box.classList.toggle("is-off", !enabled);
+    box.textContent = "";
+
+    const dot = document.createElement("span");
+    dot.className = "cc-inject-dot";
+
+    const text = document.createElement("span");
+    if (!enabled) {
+        text.textContent = t("summary.injectStatusOff");
+    } else {
+        const posLabel = t(
+            position === "2"
+                ? "inject.positionBeforeShort"
+                : position === "1"
+                  ? "inject.positionChatShort"
+                  : "inject.positionAfterShort",
+        );
+        const roleLabel = t(
+            role === "1"
+                ? "inject.roleUserShort"
+                : role === "2"
+                  ? "inject.roleAssistantShort"
+                  : "inject.roleSystemShort",
+        );
+        // 深度只对「聊天注入层」有意义，别的层显示会误导
+        if (position === "1") {
+            text.textContent =
+                depthMode === "auto"
+                    ? t("summary.injectStatusAuto", {
+                          position: posLabel,
+                          role: roleLabel,
+                      })
+                    : t("summary.injectStatus", {
+                          position: posLabel,
+                          role: roleLabel,
+                          depth: String(depth),
+                      });
+        } else {
+            text.textContent = t("summary.injectStatusPlain", {
+                position: posLabel,
+                role: roleLabel,
+            });
+        }
+    }
+
+    const go = document.createElement("span");
+    go.className = "cc-inject-go";
+    go.textContent = `${t("summary.injectStatusGo")} ›`;
+
+    box.append(dot, text, go);
+}
+
+function jumpToInjectCard() {
+    openPanelPage("settings");
+    const group = document.querySelector('.cc-group[data-cc-group="summary"]');
+    if (group?.classList.contains("cc-group-collapsed")) {
+        group.classList.remove("cc-group-collapsed");
+        group.querySelector(".cc-group-head")?.setAttribute("aria-expanded", "true");
+    }
+    const card = document.getElementById("cc-inject-card");
+    if (!card) return;
+    card.classList.remove("cc-collapsed");
+    window.setTimeout(() => {
+        card.scrollIntoView({ block: "center", behavior: "smooth" });
+    }, 60);
 }
 
 function renderRequestLog() {
@@ -1078,7 +1184,7 @@ const CSS = `
 /* Buttons — force horizontal text */
 .cc-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 .cc-action-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
-.cc-btn{writing-mode:horizontal-tb!important;text-orientation:mixed!important;white-space:nowrap!important;word-break:keep-all!important;border:1px solid color-mix(in srgb,var(--cc-border) 50%,transparent);border-radius:12px;background:color-mix(in srgb,var(--cc-field) 90%,transparent);color:var(--cc-text);min-height:36px;padding:8px 16px;font-size:13px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;transition:filter .12s}
+.cc-btn{writing-mode:horizontal-tb!important;text-orientation:mixed!important;white-space:nowrap!important;word-break:keep-all!important;border:1px solid color-mix(in srgb,var(--cc-border) 50%,transparent);border-radius:12px;background:color-mix(in srgb,var(--cc-field) 90%,transparent);color:var(--cc-text);min-height:40px;padding:8px 16px;font-size:13px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;transition:filter .12s}
 .cc-btn:hover{filter:brightness(1.15)}.cc-btn:active{filter:brightness(.9)}.cc-btn:disabled{opacity:.4;cursor:default}
 .cc-btn-accent{background:var(--cc-accent-soft);border-color:color-mix(in srgb,var(--cc-accent) 40%,transparent)}
 .cc-btn-sm{min-height:36px;padding:6px 10px;min-width:auto}
@@ -1137,21 +1243,27 @@ const CSS = `
 .cc-dash-badge[data-tone="ok"]{background:rgba(79,157,107,.16);color:#4f9d6b}
 .cc-dash-badge:empty{display:none}
 .cc-dash-chip{font-size:11px;color:var(--cc-dim);border:1px solid color-mix(in srgb,var(--cc-border) 55%,transparent);border-radius:999px;padding:2px 9px;white-space:nowrap;flex-shrink:0}
-.cc-filter .cc-card-head{margin-bottom:6px}
+.cc-filter .cc-card-head{margin-bottom:0}
+.cc-filter-head-right{display:inline-flex;align-items:center;gap:8px;flex-shrink:0}
 .cc-scan{margin-top:10px;padding:10px;border-radius:12px;border:1px dashed color-mix(in srgb,var(--cc-border) 55%,transparent);background:color-mix(in srgb,var(--cc-field) 35%,transparent)}
-.cc-scan-head{display:flex;align-items:flex-end;gap:10px}
+.cc-scan-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .cc-scan-range{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:5px}
 .cc-scan-range>span{font-size:.82em;font-weight:600;color:var(--cc-dim)}
 .cc-scan-quick{display:flex;gap:6px;flex:0 0 auto}
-.cc-pill{min-height:32px;min-width:36px;padding:0 12px;border-radius:999px;border:1px solid color-mix(in srgb,var(--cc-border) 55%,transparent);background:transparent;color:var(--cc-dim);font-size:12px;font-weight:700;cursor:pointer;transition:all .15s}
+.cc-scan-count{width:56px;flex:0 0 auto;padding-left:6px;padding-right:4px;text-align:center}
+.cc-scan-actions{display:flex;gap:6px;margin-left:auto;flex:0 0 auto}
+.cc-pill{min-height:34px;min-width:38px;padding:0 12px;border-radius:999px;border:1px solid color-mix(in srgb,var(--cc-border) 55%,transparent);background:transparent;color:var(--cc-dim);font-size:12px;font-weight:700;cursor:pointer;transition:all .15s}
 .cc-pill[aria-pressed="true"]{border-color:var(--cc-accent);background:color-mix(in srgb,var(--cc-accent) 16%,transparent);color:var(--cc-accent)}
-.cc-scan-preview{margin-top:10px;max-height:180px;overflow:auto;padding:8px 10px;border-radius:10px;background:var(--cc-field);white-space:pre-wrap;word-break:break-word;font-size:.8em;line-height:1.55;color:var(--cc-dim);font-family:"SFMono-Regular","Menlo","Consolas",monospace}
+.cc-scan-preview{margin-top:10px;padding:10px 12px;border-radius:10px;border:1px solid transparent;background:var(--cc-field);font-size:.8em;line-height:1.5;color:var(--cc-text);cursor:pointer;display:flex;align-items:center;gap:8px;flex-wrap:wrap;transition:border-color .15s}
+.cc-scan-preview:hover{border-color:color-mix(in srgb,var(--cc-accent) 45%,transparent)}
+.cc-scan-preview.is-danger .cc-preview-main{color:#d9534f}
+.cc-scan-preview .cc-preview-open{margin-left:auto;color:var(--cc-accent);font-weight:700;white-space:nowrap}
 .cc-scan-group{margin-top:10px}
 .cc-scan-group-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:.8em;color:var(--cc-dim);font-weight:600}
-.cc-scan-list{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
-.cc-tag{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 10px;border-radius:9px;border:1px solid color-mix(in srgb,var(--cc-border) 50%,transparent);background:color-mix(in srgb,var(--cc-field) 70%,transparent);font-size:12px;cursor:pointer;user-select:none}
-.cc-tag input{margin:0;accent-color:var(--cc-accent)}
-.cc-tag code{font-family:"SFMono-Regular","Menlo","Consolas",monospace;font-size:11.5px}
+.cc-scan-list{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;max-height:170px;overflow-y:auto;padding-right:2px}
+.cc-tag{display:inline-flex;align-items:center;gap:6px;min-height:32px;max-width:100%;padding:0 10px;border-radius:9px;border:1px solid color-mix(in srgb,var(--cc-border) 50%,transparent);background:color-mix(in srgb,var(--cc-field) 70%,transparent);font-size:12px;cursor:pointer;user-select:none}
+.cc-tag input{margin:0;flex:0 0 auto;accent-color:var(--cc-accent)}
+.cc-tag code{min-width:0;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:"SFMono-Regular","Menlo","Consolas",monospace;font-size:11.5px}
 .cc-tag-count{color:var(--cc-dim);font-size:11px}
 .cc-tag.is-suggest{border-color:color-mix(in srgb,var(--cc-accent) 40%,var(--cc-border))}
 .cc-tag.is-layout{border-style:dashed;opacity:.8}
@@ -1173,11 +1285,31 @@ const CSS = `
 .cc-st-readout{margin-top:10px;padding:9px 12px;border-radius:11px;border:1px solid color-mix(in srgb,var(--cc-border) 45%,transparent);background:color-mix(in srgb,var(--cc-field) 55%,transparent);font-size:.84em;line-height:1.5;color:var(--cc-text);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .cc-st-readout b{font-weight:700}
 .cc-st-readout code{font-family:"SFMono-Regular","Menlo","Consolas",monospace;font-size:.95em;padding:1px 6px;border-radius:6px;background:color-mix(in srgb,var(--cc-accent) 12%,transparent);color:var(--cc-accent)}
+.cc-scan-preview .cc-preview-main{font-weight:600}
+.cc-inject-status{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px;padding:10px 12px;border-radius:12px;border:1px solid color-mix(in srgb,var(--cc-border) 45%,transparent);background:color-mix(in srgb,var(--cc-field) 55%,transparent);font-size:.84em;line-height:1.5;color:var(--cc-text);cursor:pointer;transition:border-color .15s}
+.cc-inject-status:hover{border-color:color-mix(in srgb,var(--cc-accent) 45%,transparent)}
+.cc-inject-status .cc-inject-dot{width:7px;height:7px;border-radius:50%;background:var(--cc-accent);flex:0 0 auto}
+.cc-inject-status.is-off .cc-inject-dot{background:color-mix(in srgb,var(--cc-dim) 70%,transparent)}
+.cc-inject-status .cc-inject-go{margin-left:auto;color:var(--cc-accent);font-weight:700;white-space:nowrap}
+.cc-body-meter{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:2px 0 12px;padding:8px 12px;border-radius:11px;border:1px solid color-mix(in srgb,var(--cc-border) 32%,transparent);background:color-mix(in srgb,var(--cc-field) 40%,transparent);font-size:.84em;line-height:1.4}
+.cc-body-meter-label{color:var(--cc-dim);font-weight:600}
+.cc-body-meter strong{font-variant-numeric:tabular-nums;font-size:.95em}
+.cc-body-meter-note{color:var(--cc-dim);font-size:.92em;margin-left:auto;white-space:nowrap}
+.cc-fuse-row{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.cc-fuse-row .cc-field span{font-size:.78em}
+.cc-preview-tabs{display:flex;gap:6px;padding:10px 16px;flex-shrink:0;border-bottom:1px solid color-mix(in srgb,var(--cc-border) 35%,transparent)}
+.cc-preview-tab{min-height:34px;padding:0 16px;border-radius:999px;border:1px solid color-mix(in srgb,var(--cc-border) 55%,transparent);background:transparent;color:var(--cc-dim);font-size:12.5px;font-weight:700;cursor:pointer;transition:all .15s}
+.cc-preview-tab.is-active{border-color:var(--cc-accent);background:color-mix(in srgb,var(--cc-accent) 14%,transparent);color:var(--cc-accent)}
+.cc-preview-body{flex:1;min-height:0;overflow:auto;padding:14px 16px;white-space:pre-wrap;word-break:break-word;font-family:"SFMono-Regular","Menlo","Consolas",monospace;font-size:12.5px;line-height:1.75;color:var(--cc-text);-webkit-overflow-scrolling:touch}
+.cc-preview-body.is-empty{color:var(--cc-dim);font-family:inherit;font-size:.9em}
+.cc-preview-foot{padding:10px 16px;border-top:1px solid color-mix(in srgb,var(--cc-border) 35%,transparent);font-size:.8em;color:var(--cc-dim);flex-shrink:0}
 @media (max-width:720px){
-.cc-scan-head{flex-wrap:wrap}
-.cc-scan-quick{width:100%;justify-content:flex-start}
-.cc-pill{min-height:34px;min-width:40px}
+.cc-scan-actions{margin-left:0}
+.cc-pill{min-height:36px;min-width:40px}
 .cc-tag{min-height:34px;font-size:12.5px}
+.cc-body-meter-note{margin-left:0}
+.cc-preview-tabs{padding:8px 12px}
+.cc-preview-body{padding:10px 12px;font-size:12px}
 }
 .cc-dash-chip:empty{display:none}
 .cc-dash-next{font-size:.88em;line-height:1.55;color:var(--cc-text)}
@@ -1350,7 +1482,7 @@ const CSS = `
     .cc-theme-grid{grid-template-columns:repeat(2,1fr)}
     .cc-card{padding:10px}
     .cc-actions,.cc-action-row{gap:6px}
-    .cc-btn{padding:7px 12px;font-size:12px;min-height:36px}
+    .cc-btn{padding:7px 12px;font-size:12px;min-height:40px}
     /* 主操作给足热区，次要按钮维持 36，避免整行被撑成两排 */
     .cc-btn.cc-btn-accent,.cc-page[data-cc-page="workspace"] #cc-generate-draft{min-height:40px}
     .cc-fs-overlay{border-radius:16px}

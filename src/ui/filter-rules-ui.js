@@ -131,28 +131,179 @@ export function renderRules() {
         wrap.append(code, del);
         list.appendChild(wrap);
     }
+
+    // 规则一改，已生成的预览摘要要同步，否则数字会和弹窗对不上
+    if (el("cc-scan-preview-box")?.dataset.ready) {
+        previewScan();
+    }
 }
 
-function previewScan() {
-    const box = el("cc-scan-preview-box");
-    if (!box) {
-        return;
-    }
+function formatNum(value) {
+    return new Intl.NumberFormat().format(value);
+}
+
+function rangeLabel(picked) {
+    const first = picked[0].index;
+    const last = picked[picked.length - 1].index;
+    return first === last ? `#${first}` : `#${first}–#${last}`;
+}
+
+/**
+ * 预览用的两份文本：
+ * - display* 带楼层标头，给人看
+ * - body* 只拼正文，字数统计以它为准（和生成时读到的内容一致）
+ */
+function buildPreviewData() {
     const picked = collectAiMessages(readScanCount());
-    box.hidden = false;
-    box.scrollTop = 0;
     if (!picked.length) {
-        box.textContent = t("workspace.scanNoAi");
-        return;
+        return null;
     }
-    const text = picked
+    const bodyRaw = picked
+        .map(({ message }) => String(message.mes || "").trim())
+        .join("\n\n");
+    const displayRaw = picked
         .map(
             ({ index, message }) =>
                 `#${index} ${message.name || ""}\n${String(message.mes || "").trim()}`,
         )
         .join("\n\n");
-    box.textContent =
-        text.length > 1500 ? `${text.slice(0, 1500)}\n…` : text;
+    const rules = readRules();
+    const bodyFiltered = applySummaryFilters(bodyRaw, rules);
+    const displayFiltered = applySummaryFilters(displayRaw, rules);
+    const before = bodyRaw.length;
+    const after = bodyFiltered.length;
+    return {
+        picked,
+        displayRaw,
+        displayFiltered,
+        before,
+        after,
+        percent: before ? Math.max(0, Math.round((1 - after / before) * 100)) : 0,
+        rules,
+        range: rangeLabel(picked),
+    };
+}
+
+/** 原地只留一行摘要，完整内容点开看 —— 不再截断 */
+function previewScan() {
+    const box = el("cc-scan-preview-box");
+    if (!box) {
+        return;
+    }
+    const data = buildPreviewData();
+    box.hidden = false;
+    box.textContent = "";
+    box.classList.remove("is-danger");
+    delete box.dataset.ready;
+
+    if (!data) {
+        box.textContent = t("workspace.scanNoAi");
+        return;
+    }
+
+    const main = document.createElement("span");
+    main.className = "cc-preview-main";
+    main.textContent = data.rules.length
+        ? t("workspace.previewSummary", {
+              range: data.range,
+              before: formatNum(data.before),
+              after: formatNum(data.after),
+              percent: data.percent,
+          })
+        : t("workspace.previewSummaryNoRules", {
+              range: data.range,
+              before: formatNum(data.before),
+          });
+    if (data.picked.length > 1) {
+        main.title = t("workspace.previewSummaryFloors", {
+            count: data.picked.length,
+        });
+    }
+
+    const open = document.createElement("span");
+    open.className = "cc-preview-open";
+    open.textContent = `${t("workspace.previewOpen")} ›`;
+
+    box.append(main, open);
+    box.dataset.ready = "1";
+    if (data.rules.length && data.percent >= 70) {
+        box.classList.add("is-danger");
+    }
+}
+
+function openPreviewDialog() {
+    const data = buildPreviewData();
+    if (!data) {
+        notify("warning", t("workspace.scanNoAi"));
+        return;
+    }
+    const modal = document.getElementById("cc-modal");
+    if (!modal) {
+        return;
+    }
+    modal.querySelector("#cc-preview-overlay")?.remove();
+
+    const overlay = document.createElement("div");
+    overlay.className = "cc-fs-overlay";
+    overlay.id = "cc-preview-overlay";
+
+    const header = document.createElement("div");
+    header.className = "cc-fs-header";
+    const title = document.createElement("strong");
+    title.textContent = t("workspace.previewTitle", { range: data.range });
+    const actions = document.createElement("div");
+    actions.className = "cc-fs-actions";
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "cc-btn cc-btn-sm";
+    close.textContent = t("workspace.previewClose");
+    actions.appendChild(close);
+    header.append(title, actions);
+
+    const tabs = document.createElement("div");
+    tabs.className = "cc-preview-tabs";
+    const tabFiltered = document.createElement("button");
+    tabFiltered.type = "button";
+    tabFiltered.className = "cc-preview-tab is-active";
+    tabFiltered.dataset.ccPreviewTab = "filtered";
+    tabFiltered.textContent = t("workspace.previewTabFiltered");
+    const tabRaw = document.createElement("button");
+    tabRaw.type = "button";
+    tabRaw.className = "cc-preview-tab";
+    tabRaw.dataset.ccPreviewTab = "raw";
+    tabRaw.textContent = t("workspace.previewTabRaw");
+    tabs.append(tabFiltered, tabRaw);
+
+    const body = document.createElement("div");
+    body.className = "cc-preview-body";
+
+    const foot = document.createElement("div");
+    foot.className = "cc-preview-foot";
+    foot.textContent = data.rules.length
+        ? t("workspace.previewFoot", { count: data.rules.length })
+        : t("workspace.previewFootNoRules");
+
+    const paint = (mode) => {
+        const text = mode === "raw" ? data.displayRaw : data.displayFiltered;
+        body.classList.toggle("is-empty", !text);
+        body.textContent = text || t("workspace.previewEmpty");
+        body.scrollTop = 0;
+        tabFiltered.classList.toggle("is-active", mode !== "raw");
+        tabRaw.classList.toggle("is-active", mode === "raw");
+    };
+
+    tabs.addEventListener("click", (event) => {
+        const btn = event.target.closest("[data-cc-preview-tab]");
+        if (!btn) {
+            return;
+        }
+        paint(btn.dataset.ccPreviewTab);
+    });
+    close.addEventListener("click", () => overlay.remove());
+
+    overlay.append(header, tabs, body, foot);
+    modal.appendChild(overlay);
+    paint("filtered");
 }
 
 function tagChip(tag, checked, kind) {
@@ -453,6 +604,21 @@ export function bindFilterRulesUi() {
     });
     el("cc-scan-count")?.addEventListener("input", syncQuickPills);
     el("cc-scan-preview")?.addEventListener("click", previewScan);
+    el("cc-scan-preview-box")?.addEventListener("click", () => {
+        if (el("cc-scan-preview-box")?.dataset.ready) {
+            openPreviewDialog();
+        }
+    });
+    el("cc-scan-preview-box")?.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" && event.key !== " ") {
+            return;
+        }
+        if (!el("cc-scan-preview-box")?.dataset.ready) {
+            return;
+        }
+        event.preventDefault();
+        openPreviewDialog();
+    });
     el("cc-scan-run")?.addEventListener("click", runScan);
 
     el("cc-scan-result")?.addEventListener("click", (event) => {

@@ -154,26 +154,13 @@ export function refreshSegmentsPanel(force = false) {
         .cc-unlock-anim { animation: unlock 0.3s ease-in-out; color: #2ecc71 !important; }
       </style>
 
-      <div class="cc-hint" style="margin-bottom:12px">${esc(t("segments.desc"))}</div>
       ${renderHealth()}
       <button id="cc-auto-migrate-btn" hidden></button>
 
-      <div class="cc-card">
-        <div class="cc-card-head"><strong>${esc(t("segments.tokenStats"))}</strong></div>
-        <div class="cc-token-grid">
-          <div class="cc-token-item"><span>${esc(t("token.summaryText"))}</span><strong id="cc-summary-body-tokens">...</strong></div>
-        </div>
-        <div id="cc-summary-token-note" class="cc-token-note">${esc(t("segments.tokenLoading"))}</div>
-      </div>
-
-      <div class="cc-card">
-        <div class="cc-g2">
-          <label class="cc-field"><span>${esc(t("segments.fuseStart"))}</span>
-            <input id="cc-fuse-start" class="cc-input" type="number" min="1" step="1" placeholder="1" value="${escA(fuseSelection.start)}"></label>
-          <label class="cc-field"><span>${esc(t("segments.fuseEnd"))}</span>
-            <input id="cc-fuse-end" class="cc-input" type="number" min="1" step="1" placeholder="5" value="${escA(fuseSelection.end)}"></label>
-        </div>
-        <div class="cc-hint">${esc(t("segments.fusionRecoveryHint"))}</div>
+      <div class="cc-body-meter">
+        <span class="cc-body-meter-label">${esc(t("segments.tokenStats"))}</span>
+        <strong id="cc-summary-body-tokens">...</strong>
+        <span id="cc-summary-token-note" class="cc-body-meter-note">${esc(t("segments.tokenLoading"))}</span>
       </div>
 
       <div class="cc-search-bar">
@@ -199,6 +186,13 @@ export function refreshSegmentsPanel(force = false) {
           <span class="cc-hint">${esc(t("segments.segmentToolsHint"))}</span>
         </div>
         <div class="cc-seg-chips" id="cc-seg-chips"></div>
+        <div class="cc-fuse-row">
+          <label class="cc-field"><span>${esc(t("segments.fuseStart"))}</span>
+            <input id="cc-fuse-start" class="cc-input" type="number" min="1" step="1" placeholder="1" value="${escA(fuseSelection.start)}"></label>
+          <label class="cc-field"><span>${esc(t("segments.fuseEnd"))}</span>
+            <input id="cc-fuse-end" class="cc-input" type="number" min="1" step="1" placeholder="5" value="${escA(fuseSelection.end)}"></label>
+        </div>
+        <div class="cc-hint">${esc(t("segments.fusionRecoveryHint"))}</div>
         <div class="cc-seg-tools-actions">
           <button class="cc-btn cc-btn-sm" id="cc-seg-delete" disabled>${esc(t("segments.deleteSegment"))}</button>
         </div>
