@@ -91,7 +91,6 @@ test("两处卡片改名，旧键不再被引用", () => {
 test("总结区瘦身：描述占位删除、正文计量并成一行", () => {
     assert.ok(!segments.includes('t("segments.desc")'), "占位描述应删除");
     assert.ok(segments.includes("cc-body-meter"), "正文长度要改成一行计量条");
-    assert.ok(segments.includes("cc-fuse-row"), "起止序号应挪进工具区");
 });
 
 test("标签 chip 不会被长标签撑破，扫描结果区限高", () => {

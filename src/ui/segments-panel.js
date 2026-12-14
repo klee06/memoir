@@ -16,6 +16,7 @@ import {
     clearAllApprovedSummaries,
     getApprovedBaselineSummary,
     getCumulativeSummary,
+    listApprovedRanges,
     overwriteApprovedRanges,
     saveCumulativeSummary,
 } from "../state/chat-segment-store.js";
@@ -66,7 +67,6 @@ import { onRefresh } from "./refresh-bus.js";
 
 let isFusing = false;
 let isRepairing = false;
-let fuseSelection = { start: "", end: "" };
 let lastSearchText = "";
 let lastSearchPos = -1;
 let tokenRenderVersion = 0;
@@ -186,13 +186,6 @@ export function refreshSegmentsPanel(force = false) {
           <span class="cc-hint">${esc(t("segments.segmentToolsHint"))}</span>
         </div>
         <div class="cc-seg-chips" id="cc-seg-chips"></div>
-        <div class="cc-fuse-row">
-          <label class="cc-field"><span>${esc(t("segments.fuseStart"))}</span>
-            <input id="cc-fuse-start" class="cc-input" type="number" min="1" step="1" placeholder="1" value="${escA(fuseSelection.start)}"></label>
-          <label class="cc-field"><span>${esc(t("segments.fuseEnd"))}</span>
-            <input id="cc-fuse-end" class="cc-input" type="number" min="1" step="1" placeholder="5" value="${escA(fuseSelection.end)}"></label>
-        </div>
-        <div class="cc-hint">${esc(t("segments.fusionRecoveryHint"))}</div>
         <div class="cc-seg-tools-actions">
           <button class="cc-btn cc-btn-sm" id="cc-seg-delete" disabled>${esc(t("segments.deleteSegment"))}</button>
         </div>
@@ -776,6 +769,9 @@ function bindUndoRedo(root) {
 // ---- 段落工具（扳手） ----
 let segmentSelection = { index: -1, from: 0, to: 0 };
 let segmentToolsOpen = false;
+// 正开着的融合弹层怎么取消：连点两次按钮时先把上一次收掉，
+// 否则上一个 Promise 永远悬着，谁也拿不到结果
+let fuseCancel = null;
 
 function collectSegments(textarea) {
     const text = textarea.value;
@@ -792,6 +788,255 @@ function collectSegments(textarea) {
         cursor = from + header.length;
     }
     return segments;
+}
+
+/**
+ * 融合范围确认：段落工具只负责段落管理，融合的范围在点按钮时再问。
+ *
+ * 数据的唯一来源是 store 里已确认的累计总结（也正是 runFusionCompression
+ * 会去切的那份），不是编辑区的 textarea —— 两者在「改了没保存」时会对不上，
+ * 按编辑区的段号去切 store 会融错段。这种情况直接拦住，让用户先确认。
+ *
+ * 返回 {start, end}；用户取消或被拦住返回 null。
+ */
+function askFuseRange(root) {
+    const modal = document.getElementById("cc-modal");
+    if (!modal) return Promise.resolve(null);
+
+    // 上一次还开着就先收掉，避免两个弹层叠在一起、旧 Promise 悬着
+    if (fuseCancel) fuseCancel();
+
+    // 每次都先清干净，避免旧弹层残留把新的挡住
+    modal.querySelectorAll("#cc-fuse-overlay").forEach((node) => node.remove());
+
+    const textarea = root.querySelector("#cc-cumulative-summary");
+    const storeText = getCumulativeSummary();
+    const dirty = !!textarea && textarea.value !== storeText;
+    const blocks = parseSummaryBlocks(storeText).blocks;
+
+    const overlay = document.createElement("div");
+    overlay.className = "cc-fuse-overlay";
+    overlay.id = "cc-fuse-overlay";
+
+    const box = document.createElement("div");
+    box.className = "cc-fuse-box";
+
+    const head = document.createElement("div");
+    head.className = "cc-fuse-head";
+    const title = document.createElement("strong");
+    title.textContent = t("segments.fuseTitle");
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "cc-fuse-close";
+    close.setAttribute("aria-label", t("segments.fuseCancel"));
+    close.textContent = "×";
+    head.append(title, close);
+
+    box.appendChild(head);
+
+    let settle = () => {};
+    const finish = (value) => {
+        fuseCancel = null;
+        overlay.remove();
+        settle(value);
+    };
+    fuseCancel = () => finish(null);
+    close.addEventListener("click", () => finish(null));
+    // 点遮罩空白处等同取消，手机上更好退
+    overlay.addEventListener("click", (event) => {
+        if (event.target === overlay) finish(null);
+    });
+
+    // 三种拦路情况共用同一个「说一句就退出」的小面板
+    const showNotice = (message) => {
+        const warn = document.createElement("div");
+        warn.className = "cc-fuse-warn";
+        warn.textContent = message;
+        const foot = document.createElement("div");
+        foot.className = "cc-fuse-foot";
+        const ok = document.createElement("button");
+        ok.type = "button";
+        ok.className = "cc-btn cc-btn-sm";
+        ok.textContent = t("segments.fuseDirtyOk");
+        ok.addEventListener("click", () => finish(null));
+        foot.appendChild(ok);
+        box.append(warn, foot);
+        overlay.appendChild(box);
+        modal.appendChild(overlay);
+        return new Promise((resolve) => {
+            settle = resolve;
+        });
+    };
+
+    // 拦路情况一：编辑区有未确认的改动
+    if (dirty) return showNotice(t("segments.fuseDirty"));
+
+    // 拦路情况二：还没有任何总结段
+    if (!blocks.length) return showNotice(t("segments.fuseEmpty"));
+
+    // 拦路情况三：段落与楼层记录对不上，service 那边也判定无效，先说清楚
+    const ranges = listApprovedRanges();
+    const mismatched =
+        ranges.length !== blocks.length ||
+        blocks.some((block, index) => {
+            const range = ranges[index];
+            return (
+                !range ||
+                block.startFloor !== range.startMes ||
+                block.endFloor !== range.endMes
+            );
+        });
+    if (mismatched) {
+        return showNotice(
+            t("segments.fuseMismatch", {
+                blocks: blocks.length,
+                ranges: ranges.length,
+            }),
+        );
+    }
+
+    const desc = document.createElement("div");
+    desc.className = "cc-fuse-desc";
+    const descMain = document.createElement("div");
+    descMain.textContent = t("segments.fuseDesc");
+    const descNote = document.createElement("div");
+    descNote.className = "cc-fuse-note";
+    descNote.textContent = t("segments.fusionRecoveryHint");
+    desc.append(descMain, descNote);
+
+    const buildSelect = (value) => {
+        const select = document.createElement("select");
+        select.className = "cc-input";
+        blocks.forEach((block, index) => {
+            const option = document.createElement("option");
+            option.value = String(index + 1);
+            option.textContent = t("segments.fuseOption", {
+                // 用总结区里的真实序号，删过段之后数组下标会和它对不上
+                index: block.index,
+                start: block.startFloor,
+                end: block.endFloor,
+            });
+            select.appendChild(option);
+        });
+        select.value = String(value);
+        return select;
+    };
+
+    const fromField = document.createElement("label");
+    fromField.className = "cc-field";
+    const fromLabel = document.createElement("span");
+    fromLabel.textContent = t("segments.fuseFrom");
+    const fromSelect = buildSelect(1);
+    fromField.append(fromLabel, fromSelect);
+
+    const toField = document.createElement("label");
+    toField.className = "cc-field";
+    const toLabel = document.createElement("span");
+    toLabel.textContent = t("segments.fuseTo");
+    const toSelect = buildSelect(blocks.length);
+    toField.append(toLabel, toSelect);
+
+    const fields = document.createElement("div");
+    fields.className = "cc-fuse-fields";
+    fields.append(fromField, toField);
+
+    const facts = document.createElement("div");
+    facts.className = "cc-fuse-facts";
+
+    const warnBox = document.createElement("div");
+    warnBox.className = "cc-fuse-warn";
+    warnBox.hidden = true;
+
+    const foot = document.createElement("div");
+    foot.className = "cc-fuse-foot";
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "cc-btn cc-btn-sm";
+    cancel.textContent = t("segments.fuseCancel");
+    const confirm = document.createElement("button");
+    confirm.type = "button";
+    confirm.className = "cc-btn cc-btn-sm cc-btn-accent";
+    confirm.textContent = t("segments.fuseConfirm");
+    foot.append(cancel, confirm);
+
+    cancel.addEventListener("click", () => finish(null));
+
+    /** 从 start 到 end 的段必须楼层首尾相接，service 那边也是这么卡的 */
+    const gapAt = (start, end) => {
+        for (let i = start + 1; i <= end; i += 1) {
+            if (blocks[i].startFloor !== blocks[i - 1].endFloor + 1) {
+                // 报真实的总结序号，不是数组下标
+                return blocks[i].index;
+            }
+        }
+        return -1;
+    };
+
+    const refresh = () => {
+        const start = Number(fromSelect.value);
+        const end = Number(toSelect.value);
+        const count = end - start + 1;
+        const coverFrom = blocks[start - 1]?.startFloor ?? 0;
+        const coverTo = blocks[end - 1]?.endFloor ?? 0;
+
+        facts.innerHTML = "";
+        const resultLine = document.createElement("div");
+        resultLine.textContent = t("segments.fuseResult", { count });
+        const coverLine = document.createElement("div");
+        coverLine.textContent = t("segments.fuseCover", {
+            start: coverFrom,
+            end: coverTo,
+        });
+        facts.append(resultLine, coverLine);
+
+        const gap = start <= end ? gapAt(start - 1, end - 1) : -1;
+        const inverted = start > end;
+
+        if (inverted) {
+            warnBox.hidden = false;
+            warnBox.textContent = t("segments.fuseInverted");
+            confirm.disabled = true;
+            return;
+        }
+        if (gap > 0) {
+            warnBox.hidden = false;
+            warnBox.textContent = t("segments.fuseGap", { index: gap });
+            confirm.disabled = true;
+            return;
+        }
+        if (count < 2) {
+            warnBox.hidden = false;
+            warnBox.textContent = t("segments.fuseSingle");
+            confirm.disabled = false;
+            return;
+        }
+        warnBox.hidden = true;
+        confirm.disabled = false;
+    };
+
+    fromSelect.addEventListener("change", () => {
+        if (Number(toSelect.value) < Number(fromSelect.value)) {
+            toSelect.value = fromSelect.value;
+        }
+        refresh();
+    });
+    toSelect.addEventListener("change", refresh);
+
+    confirm.addEventListener("click", () => {
+        const start = Number(fromSelect.value);
+        const end = Number(toSelect.value);
+        if (confirm.disabled || start > end) return;
+        finish({ start, end });
+    });
+
+    box.append(desc, fields, facts, warnBox, foot);
+    overlay.appendChild(box);
+    modal.appendChild(overlay);
+    refresh();
+
+    return new Promise((resolve) => {
+        settle = resolve;
+    });
 }
 
 function bindSegmentTools(root) {
@@ -1262,19 +1507,14 @@ function bindActions(root) {
         "click",
         async () => {
             if (isFusing) return;
+            // 先问范围，再进手动事务：用户点取消不该把自动化暂停掉
+            const picked = await askFuseRange(root);
+            if (!picked) return;
             try {
                 await withManualOperation(
                     async () => {
-                        const si = Number(
-                            root.querySelector("#cc-fuse-start")?.value || 0,
-                        );
-                        const ei = Number(
-                            root.querySelector("#cc-fuse-end")?.value || 0,
-                        );
-                        fuseSelection = {
-                            start: si > 0 ? String(si) : "",
-                            end: ei > 0 ? String(ei) : "",
-                        };
+                        const si = picked.start;
+                        const ei = picked.end;
                         isFusing = true;
                         refreshSegmentsPanel();
                         notify("info", t("toast.fusionStarted"));
