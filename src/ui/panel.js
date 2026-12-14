@@ -491,7 +491,7 @@ function settingsPage() {
     </div>
     </div>
     </div>
-    <div class="cc-card cc-collapsible cc-collapsed">
+    <div class="cc-card cc-collapsible cc-collapsed cc-flat">
         <div class="cc-card-head cc-collapse-toggle"><strong>${t("settings.requestLog")}</strong><i class="fa-solid fa-chevron-down cc-collapse-icon"></i></div>
         <div class="cc-collapse-body">
         <div class="cc-hint">${t("settings.requestLogHint")}</div>
@@ -1275,6 +1275,14 @@ const CSS = `
 /* 顶层折叠卡的标题也带一条黄竖条，跟折叠组的 .cc-group-name 对齐 */
 .cc-page[data-cc-page="workspace"]>.cc-filter>.cc-card-head strong::before,
 .cc-page[data-cc-page="settings"]>.cc-card>.cc-card-head strong::before{content:"";display:inline-block;width:3px;height:13px;border-radius:2px;background:var(--cc-accent);opacity:.85;margin-right:8px;vertical-align:-1px}
+/* 设置页里直接挂在 .cc-page 下的折叠卡（目前是「最近请求」）沿用组内卡的间距体系，
+   否则它用基础 .cc-card 的 14px 内边距 + head 的 10px 下边距，收起时会比同页的卡厚一圈 */
+.cc-page[data-cc-page="settings"]>.cc-card.cc-flat{padding:4px 6px}
+.cc-page[data-cc-page="settings"]>.cc-card.cc-flat>.cc-card-head{padding:10px 8px;margin-bottom:0;border-radius:9px}
+.cc-page[data-cc-page="settings"]>.cc-card.cc-flat>.cc-card-head.cc-collapse-toggle:hover{background:color-mix(in srgb,var(--cc-accent) 7%,transparent)}
+.cc-page[data-cc-page="settings"]>.cc-card.cc-flat:not(.cc-collapsed)>.cc-card-head{margin-bottom:8px}
+.cc-page[data-cc-page="settings"]>.cc-card.cc-flat>.cc-card-head strong{font-size:13px;font-weight:550}
+.cc-page[data-cc-page="settings"]>.cc-card.cc-flat>.cc-collapse-body{padding:0 2px}
 .cc-filter-head-right{display:inline-flex;align-items:center;gap:8px;flex-shrink:0}
 .cc-scan{margin-top:10px;padding:10px;border-radius:12px;border:1px dashed color-mix(in srgb,var(--cc-border) 55%,transparent);background:color-mix(in srgb,var(--cc-field) 35%,transparent)}
 .cc-scan-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}

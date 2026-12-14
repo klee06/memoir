@@ -78,9 +78,14 @@ function renderChips(ranges, { danger = false, duplicateKeys = new Set(), key = 
         return `<span class="cc-status-floor-value cc-status-floor-empty">(none)</span>`;
     }
 
+    // 楼层统计永远按楼层号升序：手动补总结、重复区间的采纳顺序都可能把数组搞乱，
+    // 但用户看到的必须是 0-11 / 12-13 / 14-15 这种自然顺序
+    const ordered = [...ranges].sort(
+        (a, b) => a.start - b.start || a.end - b.end,
+    );
     const expanded = expandedKeys.has(key);
-    const shown = expanded ? ranges : ranges.slice(0, CHIP_LIMIT);
-    const hidden = ranges.length - shown.length;
+    const shown = expanded ? ordered : ordered.slice(0, CHIP_LIMIT);
+    const hidden = ordered.length - shown.length;
 
     const chips = shown
         .map((range) => {

@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.12.5] - 2026-12-14
+
+### Fixed
+
+- 楼层统计的胶囊一律按楼层号升序显示。手动补总结、重复区间被采纳后，`approvedRanges` 数组会是「12-13 / 14-15 / 0-11」这种发明顺序，之前原样渲染；现在只在渲染时对副本排序（`start` 升序，同 `start` 再比 `end`），存储里的数组顺序保持不动，`summarySnapshot` 与内容指纹不受影响。
+- 「已归档楼层被改」不再只弹一句提示。`verifyApprovedSources` 现在会在抛 `source-changed` 之前，把每个不匹配的区间标成 `changed` 并落盘；总结区的「有变动」格、体检里那条提示、以及「重新校验」按钮都读这个标记，所以现在能直接看到是哪几层出的问题。
+- 设置页「最近请求」卡与同页其他卡高度对齐。它挂在与「基本设置」等分组平级的层级上，用的是基础 `.cc-card` 的 14px 内边距加头部 10px 下边距，收起时比同页的组内卡厚一圈；改为沿用组内卡的间距体系（4/6 内边距、10/8 头部内边距、13px 标题）。
+
 ## [2.12.4] - 2026-12-14
 
 ### Fixed

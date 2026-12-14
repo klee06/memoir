@@ -16,6 +16,7 @@ import {
     selectAutomaticRange,
 } from "./automation-policy.js";
 import { hashMessageRange } from "./segment-hash-service.js";
+import { markApprovedRangeChanged } from "../state/chat-segment-store.js";
 import { detectLegacyFloors } from "./health-check-service.js";
 import { contentRanges, isKnownDocState, markResumePoint } from "./state-snapshot-service.js";
 
@@ -90,8 +91,9 @@ async function verifyApprovedSources(store, messages) {
     // 但 saveCumulativeSummary 每次存盘都把版本写成 3、迁移补丁写作 4，
     // 版本号再也回不到 2，这道闸门实际上从没打开过：已归档楼层被改也不拦。
     // 校验体本身会逐条跳过越界区间，不需要再套一层开关。
+    let stale = false;
     for (const range of store.approvedRanges || []) {
-        // 🐼 防患于未然：如果越界（比如导入了异常数据），直接跳过，绝不报错卡死
+        // 越界（比如导入的异常数据）直接跳过，绝不报错卡死
         if (range.startMes < 0 || range.endMes >= messages.length) continue;
 
         const source = messages.slice(range.startMes, range.endMes + 1);
@@ -101,9 +103,16 @@ async function verifyApprovedSources(store, messages) {
             ![undefined, 1, 2].includes(range.hashVersion) ||
             (await hashMessageRange(source, range.hashVersion || 1)) !==
                 range.sourceHash
-        )
-            throw automationError("source-changed");
+        ) {
+            // 抛错之前先把"是哪一条变了"写回 store：
+            // 楼层统计的「有变动」格、体检的提示和「重新校验」按钮都读这个标记，
+            // 只弹一句 source-changed 而不标记，用户根本找不到是哪一层出的问题。
+            range.changed = true;
+            if (range.id) markApprovedRangeChanged(range.id);
+            stale = true;
+        }
     }
+    if (stale) throw automationError("source-changed");
 }
 
 /**
