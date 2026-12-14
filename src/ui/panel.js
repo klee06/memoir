@@ -1151,7 +1151,9 @@ const CSS = `
 .cc-page[data-cc-page="settings"]>.cc-group+.cc-card,
 .cc-page[data-cc-page="summary"]>.cc-card+.cc-group,
 .cc-page[data-cc-page="summary"]>.cc-group+.cc-group,
-.cc-page[data-cc-page="summary"]>.cc-group+.cc-card{margin-top:12px}.cc-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}.cc-card-head strong{font-size:14px}
+.cc-page[data-cc-page="summary"]>.cc-group+.cc-card,
+.cc-page[data-cc-page="workspace"]>.cc-group+.cc-group,
+.cc-page[data-cc-page="workspace"]>.cc-group+.cc-card{margin-top:12px}.cc-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}.cc-card-head strong{font-size:14px}
 #cc-automation-options{margin-top:10px}#cc-automation-hide-row{margin-top:10px}#cc-automation-profile{overflow-wrap:anywhere;margin-top:10px}#cc-automation-status{margin-bottom:10px}#cc-automation-reason:empty{display:none}.cc-modal [hidden]{display:none!important}
 #cc-automation-toggle{width:36px;min-height:36px;color:var(--cc-text);background:none;border:0;padding:0;flex-shrink:0}
 .cc-automation-title{display:flex;align-items:center;gap:10px;min-width:0}.cc-automation-title .cc-btn{flex-shrink:0}
@@ -1276,6 +1278,7 @@ const CSS = `
 .cc-pill{min-height:34px;min-width:38px;padding:0 12px;border-radius:999px;border:1px solid color-mix(in srgb,var(--cc-border) 55%,transparent);background:transparent;color:var(--cc-dim);font-size:12px;font-weight:700;cursor:pointer;transition:all .15s}
 .cc-pill[aria-pressed="true"]{border-color:var(--cc-accent);background:color-mix(in srgb,var(--cc-accent) 16%,transparent);color:var(--cc-accent)}
 .cc-scan-preview{margin-top:10px;padding:10px 12px;border-radius:10px;border:1px solid transparent;background:var(--cc-field);font-size:.8em;line-height:1.5;color:var(--cc-text);cursor:pointer;display:flex;align-items:center;gap:8px;flex-wrap:wrap;transition:border-color .15s}
+.cc-scan-preview:not([data-ready]){cursor:default}
 .cc-scan-preview:hover{border-color:color-mix(in srgb,var(--cc-accent) 45%,transparent)}
 .cc-scan-preview.is-danger .cc-preview-main{color:#d9534f}
 .cc-scan-preview .cc-preview-open{margin-left:auto;color:var(--cc-accent);font-weight:700;white-space:nowrap}
@@ -1524,6 +1527,7 @@ const CSS = `
     .cc-status-grid{grid-template-columns:1fr}
     .cc-theme-grid{grid-template-columns:repeat(2,1fr)}
     .cc-card{padding:10px}
+    .cc-page[data-cc-page="workspace"]>.cc-group+.cc-card{margin-top:10px}
     .cc-actions,.cc-action-row{gap:6px}
     .cc-btn{padding:7px 12px;font-size:12px;min-height:40px}
     /* 主操作给足热区，次要按钮维持 36，避免整行被撑成两排 */

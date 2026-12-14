@@ -70,6 +70,74 @@ export function clearInactiveDrafts() {
     }
 }
 
+/**
+ * 采纳 / 拒绝之后收尾：只留「还有效」的草稿，其余清掉。
+ *
+ * 有效 = 同聊天 + 仍是 draft + 区间没被已采纳的段覆盖。
+ * 以前只终结当前那一条，别的一直挂在数组里，下一次刷新就会被
+ * getLatestActiveDraft() 当成「最新待确认草稿」重新画到预览区 ——
+ * 也就是「确认成功后闪一下，又冒出更早的草稿」。顺带把 hasDraft()
+ * 一直为真、挡住自动化继续跑的问题一并解决。
+ */
+export function pruneDrafts(approvedRanges = []) {
+    const key = getCurrentChatKey();
+    const ranges = Array.isArray(approvedRanges) ? approvedRanges : [];
+    // 草稿的区间有两套字段名（startMes/endMes 与 startFloor/endFloor 都有），
+    // 被 compact 过的草稿可能只剩其中一套，所以两边都认。
+    const span = (range) => {
+        if (!range) return null;
+        const start = Number(range.startMes ?? range.startFloor);
+        const end = Number(range.endMes ?? range.endFloor);
+        if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+        return { start, end };
+    };
+    const overlaps = (range) => {
+        const box = span(range);
+        if (!box) return false;
+        return ranges.some((item) => {
+            const other = span(item);
+            if (!other) return false;
+            return other.start <= box.end && other.end >= box.start;
+        });
+    };
+
+    const alive = runtimeDrafts.filter(
+        (draft) =>
+            draft.chatKey === key &&
+            draft.status === "draft" &&
+            !overlaps(draft.range),
+    );
+    // 只留最新一条有效的；更早的区间要么已覆盖，要么用户也不会再看
+    alive.sort((a, b) => Number(b.createdAt) - Number(a.createdAt));
+    const survivor = alive[0] || null;
+
+    for (let index = runtimeDrafts.length - 1; index >= 0; index -= 1) {
+        const draft = runtimeDrafts[index];
+        if (draft.chatKey !== key) continue;
+        if (draft === survivor) continue;
+        runtimeDrafts.splice(index, 1);
+    }
+
+    const state = ensureAutomation(ensureChatStore(), key);
+    if (state.pending) {
+        const kept = runtimeDrafts.some((d) => d.id === state.pending.id);
+        if (!kept || overlaps(state.pending.range)) {
+            state.pending = null;
+            saveMetadataDebounced();
+        }
+    }
+
+    return survivor;
+}
+
+/** 切聊天时把别的聊天的草稿副本丢掉，别让内存跟着聊天数一起涨 */
+export function dropOtherChatDrafts() {
+    const key = getCurrentChatKey();
+    for (let index = runtimeDrafts.length - 1; index >= 0; index -= 1) {
+        if (runtimeDrafts[index].chatKey !== key) runtimeDrafts.splice(index, 1);
+    }
+}
+
 export function getCumulativeSummary() {
     const store = ensureChatStore();
     store.cumulativeSummary ||= "";

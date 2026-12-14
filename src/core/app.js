@@ -18,7 +18,8 @@ import {
     updateSettings,
 } from "../state/settings-store.js";
 import { mountAutomationUi, refreshAutomationUi } from "../ui/automation-ui.js";
-import { fillSuggestedDraftRange } from "../ui/draft-panel.js";
+import { fillSuggestedDraftRange, unlockDraftPreview } from "../ui/draft-panel.js";
+import { dropScanResult } from "../ui/filter-rules-ui.js";
 import { refreshInjectionDepthControl } from "../ui/injection-depth-control.js";
 import { registerLauncher } from "../ui/launcher.js";
 import { buildAndMountPanel } from "../ui/panel.js";
@@ -31,6 +32,7 @@ import {
     mountSettingsUi,
     refreshInjectionCompatibility,
 } from "../ui/settings-ui.js";
+import { dropOtherChatDrafts } from "../state/chat-segment-store.js";
 import { refreshStatusPanel } from "../ui/status-panel.js";
 import { ensureChatStore, getChatMessages, getSafeContext } from "./context.js";
 import * as hostCore from "/script.js";
@@ -311,6 +313,15 @@ async function handleOpenAiPresetChanged() {
 
 async function handleChatChanged() {
     lastChatVisibilitySignature = getChatVisibilitySignature();
+    // 换聊天：上一个聊天的扫描结果、草稿副本、预览锁全部作废，
+    // 否则会看到不相干的标签，或者新聊天里冒出旧聊天的草稿
+    try {
+        dropScanResult();
+    } catch (_) {}
+    try {
+        dropOtherChatDrafts();
+    } catch (_) {}
+    unlockDraftPreview();
     try {
         await syncSegmentStaleState();
     } catch (_) {}

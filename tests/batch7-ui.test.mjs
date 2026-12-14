@@ -118,19 +118,28 @@ test("已删除清单也认块首条件，与实际过滤口径一致", () => {
     assert.ok(left.length < TEXT.length);
 });
 
-test("扫描结果带缓存，收起再展开不重扫", () => {
-    assert.ok(filterUi.includes("lastScan = { text, tags }"), "缺少扫描缓存");
+test("扫描不保留缓存，一切走一键扫描", () => {
+    assert.ok(!/\blastScan\b/.test(filterUi), "扫描缓存应删除");
+    assert.ok(!/\blastScan =/.test(filterUi), "不应再写扫描缓存");
     assert.ok(
-        filterUi.includes("if (!force && lastScan)"),
-        "缓存命中要直接复用",
+        !filterUi.includes("if (!force && lastScan)"),
+        "缓存命中分支应删除",
     );
     assert.ok(
-        filterUi.includes('runScan(true)'),
-        "重新扫描必须强制刷新",
+        filterUi.includes("refresh.addEventListener(\"click\", () => runScan())"),
+        "重新扫描按钮直接走 runScan",
+    );
+    assert.ok(
+        filterUi.includes('box.dataset.scanned === "1"'),
+        "用 dataset.scanned 记住扫过没有",
+    );
+    assert.ok(
+        filterUi.includes("function renderScanIdle"),
+        "未扫描要有空态",
     );
     assert.ok(
         filterUi.includes("dropScanResult"),
-        "改层数要作废缓存",
+        "改层数要作废结果",
     );
     assert.ok(!filterUi.includes("scanBasedOn"), "层数提示行应删除");
     assert.ok(!("workspace.scanBasedOn" in zh), "旧键应删除");

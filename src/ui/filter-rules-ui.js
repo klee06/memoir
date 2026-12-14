@@ -20,8 +20,6 @@ const MAX_SCAN = 50;
 const SEARCH_THRESHOLD = 15;
 
 let lastScanText = "";
-// 上一次的扫描结果：标签只看预设，收起再展开没必要重扫
-let lastScan = null;
 
 function el(id) {
     return document.getElementById(id);
@@ -98,15 +96,23 @@ function syncScanPreset(options = {}) {
     }
 }
 
-/** 层数一改，结果和缓存一起作废：不然改成 5 层还给你 1 层的结果 */
-function dropScanResult() {
-    lastScan = null;
+/** 层数一改，已有的扫描结果就作废：不然改成 5 层还给你 1 层的结果 */
+export function dropScanResult() {
+    lastScanText = "";
     const box = el("cc-scan-result");
-    if (box && !box.hidden) {
+    if (box) {
         box.hidden = true;
         box.textContent = "";
+        delete box.dataset.scanned;
     }
-    setScanButtonState(true);
+    const preview = el("cc-scan-preview-box");
+    if (preview) {
+        preview.hidden = true;
+        preview.textContent = "";
+        preview.classList.remove("is-danger");
+        delete preview.dataset.ready;
+    }
+    setScanButtonState(false);
 }
 
 /** 从聊天末尾往前取最近 N 条 AI 楼层（跳过用户楼层和系统楼层） */
@@ -126,7 +132,7 @@ function collectAiMessages(count) {
     return picked.reverse();
 }
 
-export function renderRules() {
+export function renderRules(options = {}) {
     const list = el("cc-rule-list");
     if (!list) {
         return;
@@ -175,8 +181,14 @@ export function renderRules() {
         list.appendChild(wrap);
     }
 
-    // 规则一改，已生成的预览摘要要同步，否则数字会和弹窗对不上
-    if (el("cc-scan-preview-box")?.dataset.ready) {
+    // 规则一改，已显示的预览摘要要同步，否则数字会和弹窗对不上。
+    // 已经收起来的不动它（不然收起后又自己冒出来），搜索也不重算。
+    const previewBox = el("cc-scan-preview-box");
+    if (
+        options.recompute !== false &&
+        previewBox?.dataset.ready &&
+        !previewBox.hidden
+    ) {
         previewScan();
     }
 }
@@ -557,7 +569,7 @@ function renderScanResult(tags) {
     refresh.className = "cc-scan-refresh";
     refresh.id = "cc-scan-refresh";
     refresh.textContent = t("workspace.scanRefresh");
-    refresh.addEventListener("click", () => runScan(true));
+    refresh.addEventListener("click", () => runScan());
     meta.appendChild(refresh);
     box.appendChild(meta);
 
@@ -677,55 +689,98 @@ function updateScanImpact() {
     }
 }
 
-function setScanButtonState(collapsed) {
+/** 按钮文案跟着结果区的开合走：收起时是「扫描标签」，展开时是「收起」 */
+function setScanButtonState(open) {
     const btn = el("cc-scan-run");
     if (btn) {
-        btn.textContent = collapsed
-            ? t("workspace.scanRun")
-            : t("workspace.scanCollapse");
+        btn.textContent = open
+            ? t("workspace.scanCollapse")
+            : t("workspace.scanRun");
     }
 }
 
-function runScan(force = false) {
+/** 还没扫过就展开时的占位：明确告诉用户要按「一键扫描」 */
+function renderScanIdle() {
+    const box = el("cc-scan-result");
+    if (!box) {
+        return;
+    }
+    box.textContent = "";
+    box.hidden = false;
+    const empty = document.createElement("div");
+    empty.className = "cc-scan-empty";
+    empty.textContent = t("workspace.scanIdle");
+    box.appendChild(empty);
+}
+
+/**
+ * 「扫描标签」只负责开合结果，永远不扫描。
+ * 真扫描只在「一键扫描」里发生，所以这里不会产生任何计算。
+ */
+function toggleScanResult() {
+    const box = el("cc-scan-result");
+    if (!box) {
+        return;
+    }
+    const preview = el("cc-scan-preview-box");
+
+    if (!box.hidden) {
+        box.hidden = true;
+        // 摘要行是扫描产物，跟着一起收
+        if (preview) {
+            preview.hidden = true;
+        }
+        setScanButtonState(false);
+        return;
+    }
+
+    box.hidden = false;
+    setScanButtonState(true);
+    if (box.dataset.scanned === "1") {
+        if (preview && preview.dataset.ready) {
+            preview.hidden = false;
+        }
+        return;
+    }
+    renderScanIdle();
+    if (preview) {
+        preview.hidden = true;
+    }
+}
+
+/** 唯一的扫描入口：扫完自动展开结果，并同步刷新预览摘要 */
+function runScan() {
     const box = el("cc-scan-result");
     if (!box) {
         return;
     }
 
-    // 结果常常很长，已经展开时再点就收起来；强制刷新不算 toggle
-    if (!box.hidden && !force) {
-        box.hidden = true;
-        box.textContent = "";
-        setScanButtonState(true);
-        return;
-    }
-
-    // 标签只看预设，跟读了几层没关系，缓存命中就别白扫一遍
-    if (!force && lastScan) {
-        lastScanText = lastScan.text;
-        box.hidden = false;
-        renderScanResult(lastScan.tags);
-        setScanButtonState(false);
-        return;
-    }
-
     const picked = collectAiMessages(readScanCount());
     box.hidden = false;
+    setScanButtonState(true);
+
     if (!picked.length) {
-        lastScan = null;
         lastScanText = "";
-        box.textContent = t("workspace.scanNoAi");
-        setScanButtonState(false);
+        box.dataset.scanned = "1";
+        box.textContent = "";
+        const empty = document.createElement("div");
+        empty.className = "cc-scan-empty";
+        empty.textContent = t("workspace.scanNoAi");
+        box.appendChild(empty);
+        const preview = el("cc-scan-preview-box");
+        if (preview) {
+            preview.hidden = true;
+        }
         return;
     }
+
     const text = picked
         .map(({ message }) => String(message.mes || ""))
         .join("\n");
     lastScanText = text;
-    const tags = scanTagsFromText(text);
-    lastScan = { text, tags };
-    renderScanResult(tags);
-    setScanButtonState(false);
+    box.dataset.scanned = "1";
+    renderScanResult(scanTagsFromText(text));
+    previewScan();
 }
 
 function importSelected() {
@@ -839,7 +894,7 @@ export function bindFilterRulesUi() {
         event.preventDefault();
         openPreviewDialog();
     });
-    el("cc-scan-run")?.addEventListener("click", runScan);
+    el("cc-scan-run")?.addEventListener("click", toggleScanResult);
 
     el("cc-scan-result")?.addEventListener("click", (event) => {
         const checkAll = event.target.closest("[data-scan-check-all]");
@@ -873,8 +928,10 @@ export function bindFilterRulesUi() {
         notify("success", t("workspace.ruleRemoved"));
     });
 
-    el("cc-rule-search")?.addEventListener("input", renderRules);
-    el(TEXTAREA_ID)?.addEventListener("change", renderRules);
+    el("cc-rule-search")?.addEventListener("input", () =>
+        renderRules({ recompute: false }),
+    );
+    el(TEXTAREA_ID)?.addEventListener("change", () => renderRules());
 
     refreshFilterRules();
 }

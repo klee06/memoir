@@ -53,17 +53,33 @@ test("下拉与自定义框互相同步，自定义才显示输入框", () => {
     );
 });
 
-test("扫描标签按钮可再点一次收起", () => {
+test("扫描标签只开合结果，不再触发扫描", () => {
     assert.ok(
-        filterUi.includes("if (!box.hidden && !force)"),
-        "缺少展开态判断",
+        filterUi.includes("function toggleScanResult"),
+        "缺少只负责开合的入口",
+    );
+    assert.ok(
+        filterUi.includes(
+            'el("cc-scan-run")?.addEventListener("click", toggleScanResult)',
+        ),
+        "扫描标签必须绑到 toggleScanResult，不能绑 runScan",
+    );
+    assert.ok(
+        !/\blastScan\b/.test(filterUi),
+        "扫描缓存应彻底删除",
+    );
+    assert.ok(
+        filterUi.includes("function runScan"),
+        "一键扫描入口要保留",
     );
     assert.ok(
         filterUi.includes('t("workspace.scanCollapse")'),
-        "收起态要换文案",
+        "展开态要换文案",
     );
     assert.ok(zh["workspace.scanCollapse"].length > 0);
     assert.ok(en["workspace.scanCollapse"].length > 0);
+    assert.ok(zh["workspace.scanIdle"].length > 0, "缺未扫描空态文案");
+    assert.ok(en["workspace.scanIdle"].length > 0, "缺未扫描空态文案");
 });
 
 test("预览弹窗单视图并列出已删除片段", () => {

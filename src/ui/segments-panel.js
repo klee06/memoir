@@ -1033,17 +1033,19 @@ function paintSegMarker(textarea, from, to) {
     marker.style.width = `${Math.max(24, textarea.clientWidth - padLeft - padRight + 4)}px`;
     wrap.appendChild(marker);
 
-    segMarkerTimer = setTimeout(() => {
-        marker.classList.add("is-out");
-        setTimeout(() => marker.remove(), 420);
-        segMarkerTimer = null;
-    }, 1800);
-
     const drop = () => {
         textarea.removeEventListener("scroll", drop);
         clearSegMarker(wrap);
     };
     textarea.addEventListener("scroll", drop);
+
+    segMarkerTimer = setTimeout(() => {
+        // 标记消失时顺手把滚动监听摘掉，别让它一直挂到下一次滚动
+        textarea.removeEventListener("scroll", drop);
+        marker.classList.add("is-out");
+        setTimeout(() => marker.remove(), 420);
+        segMarkerTimer = null;
+    }, 1800);
 }
 
 async function deleteSelectedSegment(root, index, rerenderChips) {

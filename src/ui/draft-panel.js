@@ -1,4 +1,4 @@
-import { getCurrentChatKey } from "../core/context.js";
+import { ensureChatStore, getCurrentChatKey } from "../core/context.js";
 import { t, translateOperationError } from "../i18n.js";
 import { normalizeContentCompatibilityPatchText } from "../prompts/prompt-registry.js";
 import {
@@ -17,6 +17,7 @@ import {
     saveDraftSegment,
     updateDraftStatus,
     clearInactiveDrafts,
+    pruneDrafts,
 } from "../state/chat-segment-store.js";
 import {
     getSettings,
@@ -30,8 +31,21 @@ import { refreshSegmentsPanel } from "./segments-panel.js";
 import { refreshStatusPanel } from "./status-panel.js";
 
 let currentDraftId = null;
+/**
+ * 刚采纳完的那一小段时间里，预览区只显示采纳结果。
+ * 不锁的话，续杯触发的 refreshAutomationUi 会调 renderCurrentDraft()，
+ * 把残留在数组里的旧草稿画回来 —— 就是「闪一下又冒出旧草稿」。
+ * 锁在「生成新草稿 / 驳回 / 重开面板」时解开，全是用户主动动作。
+ */
+let previewLocked = false;
+
+export function unlockDraftPreview() {
+    previewLocked = false;
+}
 
 export function bindDraftPanel() {
+    // 面板重建 = 用户重新进来，锁必须解开，否则预览区一直停在旧内容
+    previewLocked = false;
     document
         .getElementById("cc-fill-next-range")
         ?.addEventListener("click", () => {
@@ -62,6 +76,7 @@ export function bindDraftPanel() {
                 return;
             }
 
+            previewLocked = false;
             preview.textContent = t("workspace.generating");
 
             // 👇 新增：点击生成，立刻弹出“正在总结”
@@ -134,9 +149,19 @@ export function bindDraftPanel() {
                             clearInactiveDrafts();
                         }
                         currentDraftId = null;
+                        // 不管走哪条路，收尾都统一：只留还有效的草稿，其余清掉。
+                        // 不清的话残留会被 getLatestActiveDraft() 当成"最新待确认"
+                        // 重新画回预览区，还会让 hasDraft() 一直为真挡住自动化。
+                        const survivor = pruneDrafts(
+                            ensureChatStore().approvedRanges || [],
+                        );
+                        previewLocked = true;
                         await syncInjectionPrompt();
                         refreshInjectionDepthControl();
-                        renderApprovedSummaryPreview(result.cumulativeSummary);
+                        renderApprovedSummaryPreview(
+                            result.cumulativeSummary,
+                            survivor,
+                        );
                         refreshStatusPanel();
                         refreshSegmentsPanel();
                         fillSuggestedDraftRange();
@@ -173,6 +198,9 @@ export function bindDraftPanel() {
                         await runtime.actions.saveState(target);
                     }
                     currentDraftId = null;
+                    // 驳回同理：把已经没意义的残留一并清掉
+                    pruneDrafts(ensureChatStore().approvedRanges || []);
+                    previewLocked = false;
                     renderCurrentDraft();
                     refreshStatusPanel();
                     fillSuggestedDraftRange();
@@ -242,6 +270,10 @@ export function fillSuggestedDraftRange() {
 }
 
 export function renderCurrentDraft() {
+    // 刚采纳完：别让异步刷新把采纳结果盖成旧草稿
+    if (previewLocked) {
+        return;
+    }
     const draft = currentDraftId ? getDraft(currentDraftId) : getCurrentDraft();
     const preview = document.getElementById("cc-draft-preview");
     if (!preview) {
@@ -289,14 +321,26 @@ function renderDraftPreview(draft) {
     ].join("\n");
 }
 
-function renderApprovedSummaryPreview(cumulativeSummary) {
+function renderApprovedSummaryPreview(cumulativeSummary, survivor = null) {
     const preview = document.getElementById("cc-draft-preview");
     if (!preview) return;
 
-    preview.textContent = [
+    const lines = [
         `【${t("draft.archiveBody")}】`,
         cumulativeSummary || t("draft.empty"),
-    ].join("\n");
+    ];
+    if (survivor?.range) {
+        const start = survivor.range.startFloor ?? survivor.range.startMes;
+        const end = survivor.range.endFloor ?? survivor.range.endMes;
+        lines.push(
+            "",
+            t("draft.stillPending", {
+                range: `#${start}-${end}`,
+            }),
+        );
+    }
+
+    preview.textContent = lines.join("\n");
 }
 
 function getInputValue(id) {
