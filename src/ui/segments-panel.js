@@ -28,9 +28,12 @@ import { describeTokenStats, formatTokenValue } from "./token-stats-ui.js";
 import { analyzeSummaryHealth, detectLegacyFloors } from "../services/health-check-service.js";
 import {
     planRepair,
+    planReorder,
     repairSummaryRecords,
+    reorderSummaryBlocks,
     revealFloors,
 } from "../services/summary-repair-service.js";
+import { confirmAction } from "./confirm-dialog.js";
 import { revalidateChangedRanges } from "../services/range-revalidate-service.js";
 import { syncSegmentStaleState } from "../services/stale-detection-service.js";
 import {
@@ -359,7 +362,9 @@ const confirmedSteps = new Set();
 const FIX_LABEL = {
     migrate: "health.fixMigrate",
     normalize: "health.fixNormalize",
+    reorder: "health.fixReorder",
     dedupe: "health.fixDedupe",
+    overlap: "health.fixOverlap",
     revalidate: "health.fixRevalidate",
     inherit: "health.fixInherit",
     releaseLock: "health.fixReleaseLock",
@@ -509,7 +514,7 @@ function bindHealth(root) {
     });
 
     root.querySelectorAll("[data-fix]").forEach((button) => {
-        button.addEventListener("click", () => {
+        button.addEventListener("click", async () => {
             // 释放操作锁：只清内存状态，不动数据，也就不走修复流程
             if (button.dataset.fix === "releaseLock") {
                 getAutomationRuntime()?.release?.();
@@ -529,9 +534,11 @@ function bindHealth(root) {
             ) {
                 const stamp = `${getCurrentChatKey()}:${nextRow.dataset.step}`;
                 if (!confirmedSteps.has(stamp)) {
-                    const ok = globalThis.confirm?.(
-                        t("health.lockedConfirm", { step: nextRow.dataset.step }),
-                    );
+                    const ok = await confirmAction({
+                        message: t("health.lockedConfirm", {
+                            step: nextRow.dataset.step,
+                        }),
+                    });
                     if (!ok) return;
                     confirmedSteps.add(stamp);
                 }
@@ -580,13 +587,13 @@ async function runHealthFix(root, fix, button) {
                 notify("info", t("health.inheritSame"));
                 return;
             }
-            const ok = globalThis.confirm?.(
-                t("health.inheritConfirm", {
+            const ok = await confirmAction({
+                message: t("health.inheritConfirm", {
                     parent: preview.parent,
                     theirs: preview.store.approvedRanges.length,
                     mine: ensureChatStore().approvedRanges.length,
                 }),
-            );
+            });
             if (!ok) return;
             const result = await inheritBranchMemory(preview.store);
             if (!result.ok) {
@@ -627,14 +634,14 @@ async function runHealthFix(root, fix, button) {
                 refreshSegmentsPanel();
                 return;
             }
-            const ok = globalThis.confirm?.(
-                t("health.fixNormalizeConfirm", {
+            const ok = await confirmAction({
+                message: t("health.fixNormalizeConfirm", {
                     ranges: plan.nextRanges.length,
                     dropped: plan.dropped.length,
                     missing: plan.missing,
                     orphans: plan.orphans,
                 }),
-            );
+            });
             if (!ok) return;
             const result = await repairSummaryRecords();
             await syncInjectionPrompt();
@@ -645,6 +652,38 @@ async function runHealthFix(root, fix, button) {
         if (fix === "dedupe") {
             openDuplicatePanel();
             return;
+        }
+
+        if (fix === "overlap") {
+            openDuplicatePanel({ mode: "overlap" });
+            return;
+        }
+
+        if (fix === "reorder") {
+            // 有未保存的编辑时结构一动，用户按位置改的那段就错位了
+            if (hasUnsavedSummaryEdits()) {
+                notify("warning", t("segments.saveFirst"));
+                return;
+            }
+            const plan = planReorder();
+            if (!plan.changed) {
+                notify("info", t("health.fixNothing"));
+                refreshHealthSection();
+                return;
+            }
+            const ok = await confirmAction({
+                message: t("health.fixReorderConfirm", {
+                    ranges: plan.nextRanges.length,
+                }),
+            });
+            if (!ok) return;
+            const result = await reorderSummaryBlocks();
+            await syncInjectionPrompt();
+            refreshInjectionDepthControl();
+            notify(
+                "success",
+                t("health.fixReorderDone", { ranges: result.nextRanges.length }),
+            );
         }
 
         if (fix === "revalidate") {
@@ -708,7 +747,10 @@ function bindUndoRedo(root) {
         }
         // 撤销会整份覆盖文本框，未保存的手改会直接丢，先问一句
         if (hasUnsavedSummaryEdits()) {
-            const ok = globalThis.confirm?.(t("segments.undoUnsaved"));
+            const ok = await confirmAction({
+                message: t("segments.undoUnsaved"),
+                danger: true,
+            });
             if (!ok) return;
         }
         let result;
@@ -1375,9 +1417,10 @@ async function deleteSelectedSegment(root, index, rerenderChips) {
 
     const target = ranges[index];
     if (!target) return;
-    const confirmed = globalThis.confirm?.(
-        t("segments.confirmDelete", { start: target.startMes, end: target.endMes }),
-    );
+    const confirmed = await confirmAction({
+        message: t("segments.confirmDelete", { start: target.startMes, end: target.endMes }),
+        danger: true,
+    });
     if (!confirmed) return;
 
     // 先放回原文再改结构：否则删到只剩最后一段时，
@@ -1527,7 +1570,13 @@ function bindActions(root) {
     root.querySelector("#cc-cumulative-clear")?.addEventListener(
         "click",
         async () => {
-            if (!globalThis.confirm?.(t("toast.confirmClearAll"))) return;
+            if (
+                !(await confirmAction({
+                    message: t("toast.confirmClearAll"),
+                    danger: true,
+                }))
+            )
+                return;
             try {
                 await withManualOperation(
                     async () => {

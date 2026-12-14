@@ -16,7 +16,7 @@ import {
 } from "../state/chat-segment-store.js";
 import { commitStructuralChange } from "../services/state-snapshot-service.js";
 import { parseSummaryBlocks, buildSummaryText, checkAlignment, headerFor } from "../services/summary-blocks.js";
-import { collectDuplicateGroups } from "../services/health-check-service.js";
+import { collectDuplicateGroups, collectOverlapGroups } from "../services/health-check-service.js";
 import { diffText } from "./diff-util.js";
 import { syncInjectionPrompt } from "../services/injection-service.js";
 import { requestRefresh } from "./refresh-bus.js";
@@ -34,12 +34,21 @@ function esc(value) {
         .replaceAll(">", "&gt;");
 }
 
-function buildState() {
+function buildState(mode = "duplicate") {
     const store = ensureChatStore();
     const summary = getCumulativeSummary();
     const ranges = store.approvedRanges || [];
     const { blocks } = parseSummaryBlocks(summary);
-    const groups = collectDuplicateGroups();
+    // 重叠组与重复组只差分组口径，统一成同一形状后共用下面的对比与写入流程。
+    const groups =
+        mode === "overlap"
+            ? collectOverlapGroups(ranges).map((group) => ({
+                  key: `${group.start}-${group.end}`,
+                  startMes: group.start,
+                  endMes: group.end,
+                  ranges: group.members.map((member) => member.range),
+              }))
+            : collectDuplicateGroups();
 
     if (!checkAlignment(summary, ranges).ok) {
         return { error: t("dup.misaligned") };
@@ -72,17 +81,19 @@ function buildState() {
     };
 }
 
-export function openDuplicatePanel() {
+export function openDuplicatePanel(options = {}) {
     // 面板被关掉时弹窗会跟着一起从 DOM 消失，这里兜底复位，避免之后再也打不开。
     if (overlay && !overlay.isConnected) closePanel();
     if (overlay) return;
-    state = buildState();
+    const mode = options?.mode === "overlap" ? "overlap" : "duplicate";
+    state = buildState(mode);
+    state.mode = mode;
     if (state.error) {
         notify("warning", state.error);
         return;
     }
     if (!state.groups.length) {
-        notify("success", t("dup.none"));
+        notify("success", t(mode === "overlap" ? "dup.overlapNone" : "dup.none"));
         return;
     }
 
@@ -94,7 +105,7 @@ export function openDuplicatePanel() {
         host === document.body ? "cc-dup-overlay cc-dup-overlay--fixed" : "cc-dup-overlay";
     overlay.innerHTML = `<div class="cc-dup-modal" role="dialog" aria-modal="true">
         <div class="cc-dup-head">
-            <strong>${esc(t("dup.title"))}</strong>
+            <strong>${esc(t(state.mode === "overlap" ? "dup.overlapTitle" : "dup.title"))}</strong>
             <span class="cc-dup-progress" id="cc-dup-progress"></span>
             <button class="cc-dup-close" id="cc-dup-close" title="${esc(t("dup.close"))}">×</button>
         </div>

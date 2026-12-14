@@ -33,6 +33,7 @@ import { refreshSegmentsPanel } from "./segments-panel.js";
 import { bindDraftPanel, fillSuggestedDraftRange } from "./draft-panel.js";
 import { isCharacterLayerAvailable, syncInjectionPrompt } from "../services/injection-service.js";
 import { refreshInjectionDepthControl } from "./injection-depth-control.js";
+import { confirmAction } from "./confirm-dialog.js";
 import { openPanel, setTriggerVisible } from "./panel.js";
 import { refreshFilterRules } from "./filter-rules-ui.js";
 
@@ -582,11 +583,14 @@ function bindSettingsEvents() {
         notify("info", t("toast.fusionPromptReset"));
     });
 
-    document.getElementById("cc-prompt-profile")?.addEventListener("change", () => {
+    document.getElementById("cc-prompt-profile")?.addEventListener("change", async () => {
         const settings = getSettings();
         const nextProfileId = getValue("cc-prompt-profile");
         if (promptEditorState.dirty) {
-            const shouldDiscard = globalThis.confirm?.(t("promptNote.discardConfirm"));
+            const shouldDiscard = await confirmAction({
+                message: t("promptNote.discardConfirm"),
+                danger: true,
+            });
             if (!shouldDiscard) {
                 setValue("cc-prompt-profile", promptEditorState.loadedProfileId);
                 return;

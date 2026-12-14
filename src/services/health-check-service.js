@@ -43,6 +43,65 @@ export function detectLegacyFloors() {
     return "unknown";
 }
 
+/**
+ * 区间记录是否按楼层升序排列。
+ * 只比 startMes：补更早楼层时 seq 会往后追加，这里能抓出「0-11 排在第 3 条」那种错位。
+ */
+export function isRangeOrdered(ranges) {
+    const list = (ranges || []).filter((range) => {
+        const start = Number(range?.startMes);
+        return Number.isFinite(start);
+    });
+    for (let i = 1; i < list.length; i++) {
+        const prev = Number(list[i - 1].startMes);
+        const current = Number(list[i].startMes);
+        if (current < prev) return false;
+    }
+    return true;
+}
+
+/**
+ * 部分重叠（但楼层不完全相同）的区间组。
+ * 完全重复的交给 collectDuplicateGroups，这里只抓 [0,11] 与 [10,13] 这类。
+ */
+export function collectOverlapGroups(ranges) {
+    const items = (ranges || [])
+        .map((range, index) => ({
+            index,
+            start: Number(range.startMes),
+            end: Number(range.endMes),
+            range,
+        }))
+        .filter((item) => Number.isFinite(item.start) && Number.isFinite(item.end))
+        .sort((a, b) => a.start - b.start || a.end - b.end);
+
+    const groups = [];
+    let i = 0;
+    while (i < items.length) {
+        let end = items[i].end;
+        const members = [items[i]];
+        let j = i + 1;
+        while (j < items.length && items[j].start <= end) {
+            members.push(items[j]);
+            end = Math.max(end, items[j].end);
+            j += 1;
+        }
+        if (members.length > 1) {
+            const keys = new Set(members.map((m) => `${m.start}-${m.end}`));
+            // 全是同一段的就是 duplicate，不重复报
+            if (keys.size > 1) {
+                groups.push({
+                    start: Math.min(...members.map((m) => m.start)),
+                    end,
+                    members,
+                });
+            }
+        }
+        i = j;
+    }
+    return groups;
+}
+
 export function collectDuplicateGroups() {
     const { ranges } = readState();
     const map = new Map();
@@ -238,8 +297,46 @@ export function analyzeSummaryHealth() {
         });
     }
 
+    // 5.1 部分重叠：两段占到了同一批楼层，注入时会重复描述
+    const overlaps = collectOverlapGroups(ranges);
+    if (overlaps.length) {
+        issues.push({
+            code: "overlap",
+            severity: "warning",
+            fix: "overlap",
+            params: {
+                count: overlaps.length,
+                sample: `${overlaps[0].start}-${overlaps[0].end}`,
+            },
+        });
+    }
+
+    // 5.2 顺序错乱：补更早楼层时记录会被追加到末尾，标题楼层和排列顺序对不上
+    if (legacy !== "legacy" && ranges.length > 1 && !isRangeOrdered(ranges)) {
+        const badIndex = ranges.findIndex(
+            (range, i) =>
+                i > 0 &&
+                Number(range.startMes) < Number(ranges[i - 1].startMes),
+        );
+        const bad = ranges[badIndex] || {};
+        issues.push({
+            code: "outOfOrder",
+            severity: "warning",
+            fix: "reorder",
+            params: {
+                index: badIndex + 1,
+                floor: `${Number(bad.startMes) || 0}-${Number(bad.endMes) || 0}`,
+            },
+        });
+    }
+
     // 6. 隐藏了却没有对应总结（自动化本身能读到隐藏楼层，只做提示，不给修复动作）
-    const orphanHidden = collectOrphanHidden(ranges);
+    //    已经落在楼层空洞里的不再重复提示，否则同一批楼层会亮两条
+    const gaps = legacy === "legacy" ? [] : computeFloorGaps(ranges);
+    const orphanHidden = collectOrphanHidden(ranges).filter(
+        (part) =>
+            !gaps.some((gap) => part.start >= gap.start && part.end <= gap.end),
+    );
     if (orphanHidden.length) {
         const floors = orphanHidden
             .map((range) =>
@@ -279,7 +376,6 @@ export function analyzeSummaryHealth() {
     }
 
     // 9. 楼层空洞（旧版编号本来就差 1，不重复提示）
-    const gaps = legacy === "legacy" ? [] : computeFloorGaps(ranges);
     if (gaps.length) {
         issues.push({
             code: "floorGap",
@@ -295,6 +391,7 @@ export function analyzeSummaryHealth() {
                             : `${gap.start}-${gap.end}`,
                     )
                     .join(", "),
+                early: gaps.some((gap) => gap.end < Math.max(...ranges.map((r) => Number(r.endMes) || 0))) ? 1 : 0,
             },
         });
     }

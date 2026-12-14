@@ -12,6 +12,7 @@ import { renderCurrentDraft } from "./draft-panel.js";
 import { openPanelPage } from "./panel.js";
 import { hasUnsavedSummaryEdits } from "./segments-panel.js";
 import { getCurrentUserHandle } from "/scripts/user.js";
+import { notifyDetail } from "../utils.js";
 
 let check = () => {};
 export function scheduleReminderCheck() {
@@ -49,7 +50,7 @@ export function mountReminders(runtime) {
         !!document.querySelector(".cc-fs-overlay, .cc-help-overlay");
     const blocked = () => busy() || document.getElementById("cc-overlay")?.open;
     const clear = () => {
-        active?.toast?.remove();
+        active?.element?.remove();
         active = null;
     };
     const store = () =>
@@ -67,51 +68,63 @@ export function mountReminders(runtime) {
         if (
             active ||
             blocked() ||
-            runtime.host.identity()?.key !== event.chatKey ||
-            !globalThis.toastr?.info
+            runtime.host.identity()?.key !== event.chatKey
         )
             return false;
-        const message = document.createElement("div");
-        const body = document.createElement("p");
-        body.textContent = text;
+
+        // 和其它提示同一套外观，但常驻不消失：正文 + 「查看」+ 右上角关闭
+        const note = notifyDetail({
+            type: "info",
+            title: "",
+            message: text,
+            timeout: 0,
+        });
+        const element = note.element;
+        if (!element) return false;
+        element.classList.add("cc-reminder-toast");
+        element.style.cursor = "pointer";
+
+        const content = element.querySelector("[data-toast-body]")?.parentElement;
         const button = document.createElement("button");
         button.type = "button";
         button.className = "cc-reminder-view";
         button.textContent = t("reminder.view");
-        message.append(body, button);
-        const toast = globalThis.toastr.info(message, t("extensionName"), {
-            timeOut: 0,
-            extendedTimeOut: 0,
-            positionClass: "toast-top-center",
-            closeButton: true,
-            tapToDismiss: false,
-            preventDuplicates: false,
-            escapeHtml: false,
-            onclick: () => {
-                if (
-                    runtime.host.identity()?.key === event.chatKey &&
-                    !blocked() &&
-                    (event.type === "review"
-                        ? getCurrentDraft()?.id === event.id
-                        : getSettings().fusionReminderThreshold > 0)
-                ) {
-                    openPanelPage(page);
-                    if (page === "workspace") renderCurrentDraft();
-                }
-                clear();
-                schedule();
-            },
-            onHidden: () => {
-                if (active?.toast === toast) active = null;
-                schedule();
-            },
+        content?.appendChild(button);
+
+        const closeBtn = document.createElement("button");
+        closeBtn.type = "button";
+        closeBtn.className = "cc-reminder-close";
+        closeBtn.setAttribute("aria-label", t("reminder.close"));
+        closeBtn.textContent = "×";
+        element.appendChild(closeBtn);
+
+        const dismiss = () => {
+            element.remove();
+            if (active?.element === element) active = null;
+            schedule();
+        };
+
+        button.addEventListener("click", (clickEvent) => {
+            clickEvent.stopPropagation();
+            if (
+                runtime.host.identity()?.key === event.chatKey &&
+                !blocked() &&
+                (event.type === "review"
+                    ? getCurrentDraft()?.id === event.id
+                    : getSettings().fusionReminderThreshold > 0)
+            ) {
+                openPanelPage(page);
+                if (page === "workspace") renderCurrentDraft();
+            }
+            dismiss();
         });
-        if (!toast?.length) return false;
-        toast.addClass("cc-reminder-toast");
-        toast
-            .find(".toast-close-button")
-            .attr("aria-label", t("reminder.close"));
-        active = { ...event, toast };
+
+        closeBtn.addEventListener("click", (clickEvent) => {
+            clickEvent.stopPropagation();
+            dismiss();
+        });
+
+        active = { ...event, element };
         return true;
     }
 
@@ -294,13 +307,13 @@ export function mountReminders(runtime) {
 }
 // 👈总结提示通知小熊猫改（最终完美版，关面板绝不消失）
 export function notifySummaryStatus(status, payload = {}) {
-    // 🚨 小熊猫：任何 stale-tab 报警，不管是啥情况，统统物理静音！
+    // stale-tab 的报警一律静音，别拿黄框骚扰用户
     if (payload.code === "stale-tab" || payload.reason?.includes("stale-tab")) {
         console.warn("【Memoir】拦截了 stale-tab 黄框");
         return;
     }
 
-    // 🚨 1. 杀光所有的原生弹窗和旧弹窗
+    // 同一时间只留一条：新状态直接覆盖旧状态
     document
         .querySelectorAll("#toast-container .toast")
         .forEach((el) => el.remove());
@@ -319,7 +332,7 @@ export function notifySummaryStatus(status, payload = {}) {
 
     let title = "Memoir 自动化";
     let message = "";
-    let bgColor = "#3b82f6"; // 蓝色
+    let type = "info";
 
     if (status === "generating") {
         message = `正在总结 ${rangeText}...`;
@@ -328,7 +341,7 @@ export function notifySummaryStatus(status, payload = {}) {
         const codeText = payload.code ? ` [错误代码: ${payload.code}]` : "";
         title = "Memoir 自动化失败";
         message = `总结 ${rangeText} 失败：${reasonText}${codeText}`;
-        bgColor = "#ef4444"; // 红色
+        type = "error";
     } else if (status === "success") {
         if (payload.mode === "draft") {
             message = `总结 ${rangeText} 成功！草稿已生成，请点击面板进入审查。`;
@@ -337,86 +350,35 @@ export function notifySummaryStatus(status, payload = {}) {
         } else {
             message = `总结 ${rangeText} 成功。`;
         }
-        bgColor = "#22c55e"; // 绿色
+        type = "success";
     }
 
-    const toast = document.createElement("div");
-    toast.className = "memoir-custom-toast";
-    toast.style.cssText = `
-        position: fixed;
-        top: 20px;
-        left: 50%;
-        transform: translateX(-50%);
-        z-index: 2147483647 !important;
-        background: ${bgColor};
-        color: white;
-        padding: 12px 24px;
-        border-radius: 8px;
-        box-shadow: 0 4px 12px rgba(0,0,0,0.3);
-        font-family: sans-serif;
-        font-size: 15px;
-        text-align: center;
-        max-width: 400px;
-        pointer-events: none;
-        transition: opacity 0.5s;
-    `;
-    toast.innerHTML = `
-        <strong style="display:block; margin-bottom: 4px; font-size: 16px;">${title}</strong>
-        <span style="line-height: 1.4;">${message}</span>
-    `;
+    // 与其它提示同一套外观：毛玻璃 + 左侧色条 + 深浅自适应
+    const { element } = notifyDetail({ type, title, message, timeout: 4000 });
+    if (!element) return;
 
-    const dialog = document.getElementById("cc-overlay");
-    if (dialog && dialog.open) {
-        dialog.appendChild(toast);
-        const onDialogClose = () => {
-            dialog.removeEventListener("close", onDialogClose);
-            if (toast.parentNode === dialog) document.body.appendChild(toast);
-        };
-        dialog.addEventListener("close", onDialogClose);
-    } else {
-        document.body.appendChild(toast);
-    }
-
-    let timeoutId;
-    let remainingTime = 4000;
-    let startTime = Date.now();
-
-    const closeToast = () => {
-        toast.style.opacity = "0";
-        setTimeout(() => {
-            toast.remove();
-        }, 500);
-    };
-
-    const startTimer = () => {
-        startTime = Date.now();
-        timeoutId = setTimeout(closeToast, remainingTime);
-    };
-
-    const pauseTimer = () => {
-        clearTimeout(timeoutId);
-        remainingTime -= Date.now() - startTime;
-    };
-
-    toast.addEventListener("mouseenter", pauseTimer);
-    toast.addEventListener("mouseleave", () => {
-        if (remainingTime > 0) startTimer();
-    });
-
-    toast.style.pointerEvents = "auto";
-    toast.style.cursor = "pointer";
-    toast.addEventListener("click", () => {
-        const copyText = `【${title}】\n${message}`;
-        navigator.clipboard.writeText(copyText).then(() => {
-            const originalBg = toast.style.background;
-            toast.style.background = "#4b5563";
-            toast.innerHTML = `<strong>✅ 已复制到剪贴板</strong><span>${message}</span>`;
+    // 点一下复制，方便报错时把原文发出去
+    element.addEventListener("click", () => {
+        const clip = `【${title}】\n${message}`;
+        const done = () => {
+            const body = element.querySelector("[data-toast-body]");
+            const head = element.querySelector("[data-toast-title]");
+            if (body) body.textContent = "已复制到剪贴板";
+            if (head) head.hidden = true;
             setTimeout(() => {
-                toast.style.background = originalBg;
-                toast.innerHTML = `<strong>${title}</strong><span>${message}</span>`;
+                if (body) body.textContent = message;
+                if (head) {
+                    head.textContent = title;
+                    head.hidden = false;
+                }
             }, 1500);
-        });
+        };
+        try {
+            const writing = globalThis.navigator?.clipboard?.writeText?.(clip);
+            if (writing?.then) writing.then(done).catch(() => {});
+            else done();
+        } catch {
+            /* 复制失败不影响提示本身 */
+        }
     });
-
-    startTimer();
 }

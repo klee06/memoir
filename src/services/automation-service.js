@@ -17,8 +17,10 @@ import {
 } from "./automation-policy.js";
 import { hashMessageRange } from "./segment-hash-service.js";
 import { markApprovedRangeChanged } from "../state/chat-segment-store.js";
-import { detectLegacyFloors } from "./health-check-service.js";
+import { detectLegacyFloors, isRangeOrdered } from "./health-check-service.js";
 import { contentRanges, isKnownDocState, markResumePoint } from "./state-snapshot-service.js";
+import { t } from "../i18n.js";
+import { notify } from "../utils.js";
 
 const GENERATION_TIMEOUT_MS = 240_000;
 
@@ -209,6 +211,19 @@ export function createAutomationActions({
 }) {
     const currentState = () =>
         ensureAutomation(getStore(), host.identity()?.key || "");
+
+    /**
+     * 采纳一条总结。
+     * 默认顺手把顺序整理成楼层升序；总结区还有未保存的编辑时先不动结构
+     * （否则用户按位置编辑的段落会错位），只提醒这次有乱序、去体检里处理。
+     */
+    const appendAccepted = (store, draft, taskId) => {
+        const editing = Boolean(isEditing?.());
+        appendSummaryToStore(store, draft, taskId, { reorder: !editing });
+        if (editing && !isRangeOrdered(store.approvedRanges)) {
+            notify("warning", t("health.reorderDeferred"));
+        }
+    };
     // 只比"会丢就会出事"的字段，不再整份 JSON 全等：
     // 主题/版本/其它插件写进来的字段顺序变化都不该被判成"没存上"。
     const settingsKey = (config) =>
@@ -430,7 +445,7 @@ export function createAutomationActions({
             hiddenIndexes: [],
             createdAt: Date.now(),
         };
-        appendSummaryToStore(store, draft, taskId);
+        appendAccepted(store, draft, taskId);
         config.journal.after = summarySnapshot(store);
         config.pending = null;
         config.status = "committing";
@@ -725,7 +740,7 @@ export function createAutomationActions({
             hiddenIndexes: [],
             createdAt: Date.now(),
         };
-        appendSummaryToStore(getStore(), draft, taskId);
+        appendAccepted(getStore(), draft, taskId);
         config.journal.after = summarySnapshot(getStore());
         config.pending = null;
         config.status = "committing";

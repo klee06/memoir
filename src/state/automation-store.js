@@ -1,5 +1,11 @@
 import { stripSummaryHeaderLines } from "../utils.js";
 import { requestRecord } from "../services/state-snapshot-service.js";
+import {
+    buildSummaryText,
+    checkAlignment,
+    headerFor,
+    pairBlocksByFloors,
+} from "../services/summary-blocks.js";
 import { getSafeContext } from "../core/context.js";
 
 export const AUTOMATION_DEFAULTS = Object.freeze({
@@ -96,16 +102,69 @@ export function compactDraft(draft) {
             fallbackUsed: !!draft.providerInfo?.fallbackUsed, emptyRetryUsed: !!draft.providerInfo?.emptyRetryUsed } };
 }
 
-export function appendSummaryToStore(store, draft, taskId = null) {
+export function appendSummaryToStore(store, draft, taskId = null, options = {}) {
     if (taskId && store.approvedRanges?.some(r => r.taskId === taskId || r.sourceTaskIds?.includes(taskId))) return false;
-    const index = (store.approvedRanges?.length || 0) + 1;
-    const title = `【第${index}次总结】(楼 ${draft.range.startMes }-${draft.range.endMes })`;
-    const block = `${title}\n${stripSummaryHeaderLines(draft.response.archiveSummary)}`;
-    store.cumulativeSummary = [store.cumulativeSummary, block].filter(Boolean).join("\n\n");
+
+    const startMes = Number(draft.range.startMes);
+    const endMes = Number(draft.range.endMes);
+    const body = stripSummaryHeaderLines(draft.response.archiveSummary);
     store.approvedRanges ||= [];
-    store.approvedRanges.push({ id: taskId || draft.id, taskId, index, title,
-        startMes: draft.range.startMes, endMes: draft.range.endMes, sourceHash: draft.sourceHash,
-        hashVersion: draft.hashVersion || 2, changed: false, approvedAt: Date.now() });
+
+    const index = store.approvedRanges.length + 1;
+    const title = `【第${index}次总结】(楼 ${startMes}-${endMes})`;
+    const block = `${title}\n${body}`;
+    const nextRange = {
+        id: taskId || draft.id, taskId, index, title,
+        startMes, endMes, sourceHash: draft.sourceHash,
+        hashVersion: draft.hashVersion || 2, changed: false, approvedAt: Date.now(),
+    };
+
+    const previousText = String(store.cumulativeSummary || "");
+    const combinedText = [previousText, block].filter(Boolean).join("\n\n");
+
+    // 顺手自愈：补更早楼层时新记录会被追加到末尾，标题楼层和排列顺序就对不上。
+    // 三道闸都过了才动：旧文本与旧区间已对齐、每段都能配到正文、排完复查一次。
+    // options.reorder === false 时（总结区还有未保存的编辑）完全跳过，交给体检手动处理。
+    if (options.reorder !== false && store.approvedRanges.length > 0) {
+        const previousAligned = checkAlignment(previousText, store.approvedRanges).ok;
+        if (previousAligned) {
+            const combinedRanges = [...store.approvedRanges, nextRange];
+            const ordered = combinedRanges
+                .slice()
+                .sort(
+                    (a, b) =>
+                        Number(a.startMes) - Number(b.startMes) ||
+                        Number(a.endMes) - Number(b.endMes),
+                );
+            const { paired, missing } = pairBlocksByFloors(combinedText, ordered);
+            if (missing === 0) {
+                const nextBlocks = paired.map((item) => ({
+                    startFloor: item.startFloor,
+                    endFloor: item.endFloor,
+                    body: item.body,
+                }));
+                const nextRanges = ordered.map((range, i) => ({
+                    ...range,
+                    index: i + 1,
+                    title: headerFor(i + 1, Number(range.startMes), Number(range.endMes)),
+                }));
+                const nextText = buildSummaryText(nextBlocks);
+                if (checkAlignment(nextText, nextRanges).ok) {
+                    store.cumulativeSummary = nextText;
+                    // 原地替换，保持数组引用不变（别处可能还攥着它）
+                    store.approvedRanges.length = 0;
+                    store.approvedRanges.push(...nextRanges);
+                    store.approvedBaselineSummary = nextText;
+                    store.approvedBaselineRanges = structuredClone(nextRanges);
+                    requestRecord("采纳总结");
+                    return true;
+                }
+            }
+        }
+    }
+
+    store.cumulativeSummary = combinedText;
+    store.approvedRanges.push(nextRange);
     store.approvedBaselineSummary = store.cumulativeSummary;
     store.approvedBaselineRanges = structuredClone(store.approvedRanges);
     // 采纳总结也是"总结区的一次改动"，必须能被撤销（这里同样走记录收口）

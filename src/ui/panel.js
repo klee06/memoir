@@ -1087,10 +1087,13 @@ function injectStyles() {
 }
 
 const CSS = `
-/* Standalone reminder action; toastr provides the notice background. */
-#toast-container .cc-reminder-toast{--cc-field:#121920;--cc-border:#435366;--cc-text:#eef3f7;--cc-accent:#e4b35d}
-#toast-container .cc-reminder-toast .cc-reminder-view{min-height:34px;padding:6px 12px;margin-top:4px;border:1px solid var(--cc-border);border-radius:8px;background:var(--cc-field);color:var(--cc-text);font:inherit;writing-mode:horizontal-tb;cursor:pointer}
-#toast-container .cc-reminder-toast .cc-reminder-view:focus-visible{outline:2px solid var(--cc-accent);outline-offset:2px}
+/* 提醒条：和 notify()/notifySummaryStatus 同一套外观，只是常驻 */
+.cc-reminder-toast{padding-right:26px!important}
+.cc-reminder-toast .cc-reminder-view{display:block;width:100%;min-height:32px;margin-top:8px;padding:6px 12px;border:1px solid rgba(255,255,255,.18);border-radius:8px;background:rgba(255,255,255,.08);color:inherit;font:inherit;writing-mode:horizontal-tb;cursor:pointer}
+.cc-reminder-toast .cc-reminder-view:hover{background:rgba(255,255,255,.14)}
+.cc-reminder-toast .cc-reminder-view:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+.cc-reminder-toast .cc-reminder-close{position:absolute;top:3px;right:5px;width:22px;height:22px;display:flex;align-items:center;justify-content:center;border:0;background:transparent;color:inherit;opacity:.45;font-size:14px;line-height:1;cursor:pointer}
+.cc-reminder-toast .cc-reminder-close:hover{opacity:.9}
 /* Trigger */
 .cc-trigger{position:fixed;right:18px;bottom:84px;z-index:9000;width:44px;height:44px;border-radius:999px;border:1px solid #435366;background:#182028;color:#eef3f7;cursor:grab;box-shadow:0 6px 20px rgba(0,0,0,.35);touch-action:none;user-select:none;display:flex;align-items:center;justify-content:center;transition:box-shadow .2s}
 .cc-trigger:hover{box-shadow:0 8px 28px rgba(0,0,0,.45)}.cc-trigger:active{cursor:grabbing}
@@ -1211,6 +1214,14 @@ const CSS = `
 .cc-btn{writing-mode:horizontal-tb!important;text-orientation:mixed!important;white-space:nowrap!important;word-break:keep-all!important;border:1px solid color-mix(in srgb,var(--cc-border) 50%,transparent);border-radius:12px;background:color-mix(in srgb,var(--cc-field) 90%,transparent);color:var(--cc-text);min-height:40px;padding:8px 16px;font-size:13px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;transition:filter .12s}
 .cc-btn:hover{filter:brightness(1.15)}.cc-btn:active{filter:brightness(.9)}.cc-btn:disabled{opacity:.4;cursor:default}
 .cc-btn-accent{background:var(--cc-accent-soft);border-color:color-mix(in srgb,var(--cc-accent) 40%,transparent)}
+.cc-btn-danger{background:color-mix(in srgb,#e5534b 22%,transparent);border-color:color-mix(in srgb,#e5534b 50%,transparent);color:#ffc0bb}
+/* 统一确认框：替掉 native confirm()，和面板同一套皮肤 */
+.cc-confirm-layer{--cc-bg:#182028;--cc-surface:#232d39;--cc-field:#121920;--cc-border:#435366;--cc-text:#eef3f7;--cc-dim:#9eb0c3;--cc-accent:#e4b35d;--cc-accent-soft:rgba(228,179,93,.16);position:fixed;inset:0;z-index:2147483646;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(0,0,0,.45);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);box-sizing:border-box}
+.cc-confirm-card{width:min(92vw,360px);max-height:80dvh;overflow-y:auto;box-sizing:border-box;padding:16px 16px 14px;border:1px solid color-mix(in srgb,var(--cc-border,#435366) 55%,transparent);border-radius:16px;background:linear-gradient(180deg,var(--cc-surface,#232d39) 0%,var(--cc-bg,#182028) 100%);color:var(--cc-text,#eef3f7);box-shadow:0 20px 56px rgba(0,0,0,.5);font-family:inherit}
+.cc-confirm-title{font-size:14px;font-weight:700;letter-spacing:.02em;margin-bottom:8px}
+.cc-confirm-body{font-size:13px;line-height:1.65;white-space:pre-wrap;word-break:break-word;color:var(--cc-text,#eef3f7)}
+.cc-confirm-actions{display:flex;gap:8px;margin-top:14px}
+.cc-confirm-actions .cc-btn{flex:1;min-height:40px}
 .cc-btn-sm{min-height:36px;padding:6px 10px;min-width:auto}
 
 /* Hints */

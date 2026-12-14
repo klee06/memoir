@@ -9,6 +9,28 @@ const source = (await readFile(new URL("../src/ui/reminder-ui.js", import.meta.u
 let sequence = 0;
 const tick = () => new Promise(resolve => setTimeout(resolve, 25));
 
+// 提醒条现在走 notifyDetail()，这里做一个只保留被断言部分的最小元素。
+function makeEl(tag = "div") {
+    const el = {
+        tag, textContent: "", type: "", children: [], style: {}, dataset: {},
+        classList: { set: new Set(),
+            add(name) { this.set.add(name); },
+            remove(name) { this.set.delete(name); },
+            contains(name) { return this.set.has(name); } },
+        appendChild(child) { this.children.push(child); child.parentElement = this; return child; },
+        append(...nodes) { for (const node of nodes) this.appendChild(node); },
+        querySelector() { return null; },
+        setAttribute() {},
+        remove() { this.removed = true; },
+        addEventListener(type, handler) { (this.listeners ||= {})[type] = handler; },
+        click(payload) { this.listeners?.click?.(payload); },
+    };
+    return el;
+}
+
+// 点「查看」：提醒条的按钮挂在正文下面，是 wrap 的最后一个子节点。
+const clickView = f => f.toasts.at(-1).bodyWrap.children.at(-1).click({ stopPropagation() {} });
+
 async function fixture({ saved = true, manual = false } = {}) {
     const f = { key: "a", toasts: [], pages: [], busy: false, visible: false, tokens: 100, tokenizer: "one",
         store: { cumulativeSummary: "", approvedRanges: [] },
@@ -21,16 +43,11 @@ async function fixture({ saved = true, manual = false } = {}) {
         hidden: false,
         getElementById: () => ({ open: f.visible }),
         querySelector: selector => selector.includes("workspace") ? { classList: { contains: () => f.visible } } : null,
-        createElement: tag => ({ tag, textContent: "", append(...children) { this.children = children; } }),
+        createElement: tag => makeEl(tag),
         addEventListener() {}, removeEventListener() {},
     };
     globalThis.addEventListener = () => {};
     globalThis.removeEventListener = () => {};
-    globalThis.toastr = { info: (message, title, options) => {
-        const toast = { message, title, options, length: 1, addClass() {},
-            find: () => ({ attr() {} }), remove() { this.removed = true; } };
-        f.toasts.push(toast); return toast;
-    } };
     const runtime = { get busy() { return f.busy; }, host: {
         identity: () => ({ key: f.key }), busy: () => false, saving: () => false,
         context: () => ({ chatMetadata: { extensions: { chat_compactor: f.store } } }),
@@ -43,7 +60,9 @@ const getCurrentDraft=()=>f.draft;const hasUnsavedSummaryEdits=()=>false;
 const openPanelPage=p=>f.pages.push(p);const renderCurrentDraft=()=>{};
 const getApprovedSummaryTokenStats=async()=>f.count?f.count():({summaryTokens:f.tokens});
 const getSummaryTokenizerKey=()=>f.tokenizer;
-const isAutomaticResultUsable=()=>true;const t=(key,values)=>key+JSON.stringify(values||{});\n`;
+const isAutomaticResultUsable=()=>true;const t=(key,values)=>key+JSON.stringify(values||{});
+const makeNode=tag=>({tag,textContent:"",type:"",children:[],style:{},dataset:{},classList:{set:new Set(),add(n){this.set.add(n)},remove(n){this.set.delete(n)},contains(n){return this.set.has(n)}},appendChild(c){this.children.push(c);c.parentElement=this;return c},append(...ns){for(const n of ns)this.appendChild(n)},querySelector(){return null},setAttribute(){},remove(){this.removed=true},addEventListener(type,h){(this.listeners||={})[type]=h},click(p){this.listeners?.click?.(p)}});
+const notifyDetail=({type,title,message})=>{const body=makeNode();const bodyWrap=makeNode();body.textContent=message;bodyWrap.appendChild(body);const element=makeNode();element.querySelector=selector=>selector.includes("data-toast-body")?body:null;f.toasts.push({type,title,message,element,body,bodyWrap});return{element,close(){}};};\n`;
     f.module = await import(`data:text/javascript;base64,${Buffer.from(prelude + source).toString("base64")}`);
     f.dispose = f.module.mountReminders(runtime);
     return f;
@@ -56,8 +75,8 @@ test("review reminder waits for durable pending output and navigation never adop
         f.read = () => ({ store: { automation: { pending: structuredClone(f.draft) } } });
         f.module.scheduleReminderCheck(); await tick();
         assert.equal(f.toasts.length, 1);
-        assert.equal(f.toasts[0].message.children[0].textContent.includes("reminder.review.ready"), true);
-        f.toasts[0].options.onclick();
+        assert.equal(f.toasts[0].message.includes("reminder.review.ready"), true);
+        clickView(f);
         assert.deepEqual(f.pages, ["workspace"]);
         assert.equal(f.draft.id, "d1");
         await tick(); assert.equal(f.toasts.length, 1);
@@ -90,7 +109,7 @@ test("a stale reminder click cannot navigate into a different chat", async () =>
     const f = await fixture();
     try {
         await tick(); assert.equal(f.toasts.length, 1);
-        f.key = "b"; f.toasts[0].options.onclick();
+        f.key = "b"; clickView(f);
         assert.deepEqual(f.pages, []);
     } finally { f.dispose(); }
 });
@@ -101,7 +120,7 @@ test("fusion reminder verifies saved summary and only navigates to the summary p
     f.store = { cumulativeSummary: "saved summary", approvedRanges: [{ id: "a" }, { id: "b" }] };
     try {
         await tick(); assert.equal(f.toasts.length, 1);
-        f.toasts[0].options.onclick(); await tick();
+        clickView(f); await tick();
         assert.deepEqual(f.pages, ["summary"]);
         assert.equal(f.toasts.length, 1);
         assert.equal(f.store.cumulativeSummary, "saved summary");
@@ -139,6 +158,6 @@ test("a persisted draft with an automation warning is presented as needing check
     const f = await fixture(); f.store.automation = { reason: "source-changed" };
     try {
         await tick(); assert.equal(f.toasts.length, 1);
-        assert.equal(f.toasts[0].message.children[0].textContent.includes("reminder.review.check"), true);
+        assert.equal(f.toasts[0].message.includes("reminder.review.check"), true);
     } finally { f.dispose(); }
 });

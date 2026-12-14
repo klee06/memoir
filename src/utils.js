@@ -232,6 +232,137 @@ export function notify(type, message) {
 }
 
 /**
+ * 带标题的两行提示条：和 notify() 同一套外观（毛玻璃 + 左侧色条 + 深浅自适应），
+ * 多一行小标题，供「总结进行中 / 成功 / 失败」这类需要说明状态的场景使用。
+ *
+ * 返回 { element, close }，element 上带 data-toast-title / data-toast-body 便于改写文案。
+ */
+export function notifyDetail({
+    type = "info",
+    title = "",
+    message = "",
+    timeout = 4000,
+} = {}) {
+    // 自动化可能在无界面/测试环境里跑，提示条渲染不出来也不能把主流程带崩。
+    const probe =
+        typeof document !== "undefined" &&
+        typeof document.createElement === "function"
+            ? document.createElement("div")
+            : null;
+    if (!probe || !probe.style || !probe.dataset) {
+        return { element: null, close() {} };
+    }
+
+    const toast = document.createElement("div");
+    toast.className = "memoir-custom-toast";
+
+    const dark = isTavernDarkTheme();
+    const accentKey = toastPalette(type);
+    const accent = dark ? TOAST_ACCENT[accentKey].dark : TOAST_ACCENT[accentKey].light;
+
+    const isMobile =
+        globalThis.matchMedia?.("(max-width: 720px)")?.matches ?? false;
+    const fontSize = isMobile ? 12 : 13;
+    const padding = isMobile ? "9px 13px" : "10px 16px";
+    const radius = isMobile ? 10 : 12;
+    const maxWidth = isMobile ? "calc(100vw - 28px)" : "380px";
+    const top = isMobile ? 10 : 18;
+
+    toast.style.cssText = `
+        position: fixed;
+        top: calc(env(safe-area-inset-top, 0px) + ${top}px);
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 2147483647 !important;
+        display: flex;
+        align-items: stretch;
+        gap: 8px;
+        background: ${dark ? "rgba(24, 26, 32, 0.94)" : "rgba(255, 255, 255, 0.97)"};
+        color: ${dark ? "#f2f4f8" : "#1f2328"};
+        padding: ${padding};
+        border-radius: ${radius}px;
+        border: 1px solid ${dark ? "rgba(255, 255, 255, 0.08)" : "rgba(0, 0, 0, 0.08)"};
+        box-shadow: ${dark ? "0 8px 24px rgba(0, 0, 0, 0.32)" : "0 8px 24px rgba(0, 0, 0, 0.12)"};
+        backdrop-filter: blur(8px);
+        -webkit-backdrop-filter: blur(8px);
+        font-family: inherit;
+        font-size: ${fontSize}px;
+        line-height: 1.5;
+        text-align: left;
+        max-width: ${maxWidth};
+        pointer-events: auto;
+        cursor: pointer;
+        transition: opacity 0.4s;
+    `;
+
+    const bar = document.createElement("span");
+    bar.style.cssText = `flex:0 0 3px;border-radius:2px;background:${accent}`;
+
+    const content = document.createElement("span");
+    content.style.cssText = "flex:1;min-width:0";
+
+    const heading = document.createElement("strong");
+    heading.dataset.toastTitle = "1";
+    heading.style.cssText =
+        "display:block;font-size:.92em;font-weight:600;opacity:.68;margin-bottom:2px";
+    heading.textContent = title;
+    heading.hidden = !title;
+
+    const body = document.createElement("span");
+    body.dataset.toastBody = "1";
+    body.style.cssText = "display:block;word-break:break-word";
+    body.textContent = message;
+
+    content.append(heading, body);
+    toast.append(bar, content);
+
+    // 面板开着时挂进 dialog，否则会被遮罩盖住
+    const dialog = document.getElementById("cc-overlay");
+    if (dialog && dialog.open) {
+        dialog.appendChild(toast);
+        const onDialogClose = () => {
+            dialog.removeEventListener("close", onDialogClose);
+            if (toast.parentNode === dialog) document.body.appendChild(toast);
+        };
+        dialog.addEventListener("close", onDialogClose);
+    } else {
+        document.body.appendChild(toast);
+    }
+
+    let remaining = Number(timeout) || 0;
+    let startedAt = Date.now();
+    let timer = null;
+    const close = () => {
+        if (timer) {
+            clearTimeout(timer);
+            timer = null;
+        }
+        toast.style.opacity = "0";
+        setTimeout(() => toast.remove(), 420);
+    };
+    const start = () => {
+        if (!remaining) return;
+        startedAt = Date.now();
+        timer = setTimeout(close, remaining);
+    };
+    const pause = () => {
+        if (!timer) return;
+        clearTimeout(timer);
+        timer = null;
+        remaining -= Date.now() - startedAt;
+        if (remaining < 0) remaining = 0;
+    };
+
+    toast.addEventListener("mouseenter", pause);
+    toast.addEventListener("mouseleave", () => {
+        if (remaining > 0) start();
+    });
+    start();
+
+    return { element: toast, close };
+}
+
+/**
  * Simple debounce helper.
  */
 export function debounce(fn, ms) {

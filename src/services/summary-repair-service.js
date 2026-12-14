@@ -11,7 +11,7 @@ import {
     saveCumulativeSummary,
 } from "../state/chat-segment-store.js";
 import { commitStructuralChange } from "./state-snapshot-service.js";
-import { buildSummaryText, headerFor, pairBlocksByFloors } from "./summary-blocks.js";
+import { buildSummaryText, checkAlignment, headerFor, pairBlocksByFloors } from "./summary-blocks.js";
 import { IGNORE_SYMBOL } from "/scripts/constants.js";
 import { t } from "../i18n.js";
 
@@ -71,6 +71,74 @@ export function planRepair() {
         orphans,
         total,
     };
+}
+
+/**
+ * 只算不改：把记录按楼层升序排好，正文跟着段落一起搬。
+ *
+ * 顺序错乱的根源是「补更早楼层」时记录被追加到末尾，标题里的楼层号还是对的，
+ * 只是排列顺序不对。所以这里不重建正文内容，只搬位置 + 重新编号。
+ *
+ * 三道闸：文本与区间先对齐、每个区间都能配到正文、排完再复查一次。
+ * 任何一道不过就原样返回 changed:false，交给体检的「对齐」那一步先修。
+ */
+export function planReorder() {
+    const store = ensureChatStore();
+    const ranges = store.approvedRanges || [];
+    const summary = String(store.cumulativeSummary || "");
+    const unchanged = (reason) => ({
+        changed: false,
+        reason,
+        ranges,
+        nextText: summary,
+        nextRanges: ranges,
+    });
+
+    const ordered = ranges
+        .map((range, index) => ({ range, index }))
+        .sort(
+            (a, b) =>
+                Number(a.range.startMes) - Number(b.range.startMes) ||
+                Number(a.range.endMes) - Number(b.range.endMes),
+        )
+        .map((item) => item.range);
+
+    if (!ordered.some((range, index) => range !== ranges[index])) {
+        return unchanged("");
+    }
+    if (!checkAlignment(summary, ranges).ok) return unchanged("unaligned");
+
+    const { paired, missing } = pairBlocksByFloors(summary, ordered);
+    if (missing > 0) return unchanged("missing");
+
+    const nextBlocks = paired.map((block) => ({
+        startFloor: block.startFloor,
+        endFloor: block.endFloor,
+        body: block.body,
+    }));
+    const nextText = buildSummaryText(nextBlocks);
+    const nextRanges = ordered.map((range, index) => ({
+        ...range,
+        index: index + 1,
+        title: headerFor(index + 1, Number(range.startMes), Number(range.endMes)),
+    }));
+
+    if (!checkAlignment(nextText, nextRanges).ok) return unchanged("check");
+
+    return { changed: true, reason: "", ranges, nextText, nextBlocks, nextRanges };
+}
+
+/** 「重排顺序」：楼层升序 + 正文随段搬 + 序号重编，走事务可撤回 */
+export async function reorderSummaryBlocks() {
+    const plan = planReorder();
+    if (!plan.changed) return { ok: !plan.reason, changed: false, ...plan };
+
+    await commitStructuralChange(t("health.fixReorder"), async () => {
+        saveCumulativeSummary(plan.nextText);
+        overwriteApprovedRanges(plan.nextRanges);
+    });
+
+    return { ok: true, changed: true, ...plan };
 }
 
 /**
