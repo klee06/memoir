@@ -83,6 +83,67 @@ export function selectAutomaticRange(messages, ranges, config, ignoreSymbol) {
         },
     };
 }
+/**
+ * 只读预测：按当前参数算出「下一批会总结哪几层」，哪怕聊天还没长到那层。
+ * 不改变任何状态，也不替代 selectAutomaticRange（那个才是真正的选批入口）。
+ * state: ready 可开始 / waiting 还差楼层 / gap 区间内已有总结 /
+ *        complete 全部覆盖 / empty 没有消息 / invalid 参数不合法
+ */
+export function predictNextRange(messages, ranges, config = {}) {
+    const total = Array.isArray(messages) ? messages.length : 0;
+    const size = Number(config.batchSize);
+    const keep = Number(config.keepRecent);
+    const skipZero = !!config.skipZeroFloor;
+
+    if (!total) return { state: "empty" };
+    if (!Number.isSafeInteger(size) || size < 1 || !Number.isSafeInteger(keep) || keep < 1) {
+        return { state: "invalid" };
+    }
+
+    const coverage = new Array(total).fill(false);
+    for (const range of ranges || []) {
+        const start = Number(range?.startMes);
+        const end = Number(range?.endMes);
+        if (!Number.isInteger(start) || !Number.isInteger(end)) continue;
+        const from = Math.max(0, start);
+        const to = Math.min(total - 1, end);
+        for (let i = from; i <= to; i++) coverage[i] = true;
+    }
+
+    let startMes = -1;
+    for (let i = 0; i < total; i++) {
+        if (skipZero && i === 0) continue;
+        if (!coverage[i]) {
+            startMes = i;
+            break;
+        }
+    }
+    if (startMes < 0) return { state: "complete" };
+
+    const endMes = startMes + size - 1;
+    // 和 selectAutomaticRange 同一条安全线：要给「保留最近原文」留出空间
+    const limitMes = startMes + size + keep - 1;
+    const missing = Math.max(0, limitMes - (total - 1));
+
+    let gapAt = -1;
+    for (let i = startMes; i <= endMes && i < total; i++) {
+        if (coverage[i]) {
+            gapAt = i;
+            break;
+        }
+    }
+
+    return {
+        state: gapAt >= 0 ? "gap" : missing > 0 ? "waiting" : "ready",
+        startMes,
+        endMes,
+        startFloor: startMes,
+        endFloor: endMes,
+        missing,
+        gapAt,
+    };
+}
+
 export function isAutomaticResultUsable(draft) {
     const body = String(draft?.response?.archiveSummary || "").trim();
     return Boolean(

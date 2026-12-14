@@ -119,6 +119,89 @@ function populateApiProfileOptions() {
     });
 }
 
+function currentTransport() {
+    return getValue("cc-provider-transport") === "direct" ? "direct" : "relay";
+}
+
+/** 通道/请求方式的显隐与提示：酒馆主 API 不需要填地址密钥 */
+function refreshProviderUi() {
+    const mode = getValue("cc-provider-mode") || "shared-api";
+    const shared = mode === "shared-api";
+    const fields = document.getElementById("cc-api-independent-fields");
+    if (fields) {
+        fields.hidden = shared;
+    }
+    const modeHint = document.getElementById("cc-provider-mode-hint");
+    if (modeHint) {
+        modeHint.textContent = shared
+            ? t("settings.apiSharedHint")
+            : t("settings.apiIndependentHint");
+    }
+    const transportHint = document.getElementById("cc-provider-transport-hint");
+    if (transportHint) {
+        transportHint.textContent =
+            getValue("cc-provider-transport") === "direct"
+                ? t("settings.apiTransportDirectHint")
+                : t("settings.apiTransportRelayHint");
+    }
+    // 全自动依赖独立 API，选共享时明确告诉用户而不是让他自己猜
+    const saveProfileBtn = document.getElementById("cc-api-profile-save");
+    if (saveProfileBtn) {
+        saveProfileBtn.textContent = getSettings().currentApiProfileId
+            ? t("settings.apiProfileSaveUpdate")
+            : t("settings.apiProfileSave");
+    }
+}
+
+/**
+ * 把酒馆「反向代理预设」列出来，选中就回填地址/密钥/名称。
+ * 读不到（版本差异、没装、无预设）就整块隐藏，绝不影响原有手填流程。
+ */
+async function populateStProxyOptions() {
+    const select = document.getElementById("cc-st-proxy-select");
+    const hint = document.getElementById("cc-st-proxy-hint");
+    if (!select) {
+        return;
+    }
+    let proxies = [];
+    try {
+        const mod = await import("/scripts/openai.js");
+        proxies = Array.isArray(mod?.proxies) ? mod.proxies : [];
+    } catch {
+        proxies = [];
+    }
+    if (!proxies.length) {
+        select.hidden = true;
+        if (hint) {
+            hint.hidden = true;
+        }
+        return;
+    }
+    select.innerHTML = `<option value="">${t("settings.apiStProxyNone")}</option>`;
+    proxies.forEach((proxy, index) => {
+        if (!proxy?.url && !proxy?.name) {
+            return;
+        }
+        select.insertAdjacentHTML(
+            "beforeend",
+            `<option value="${index}">${escapeHtml(proxy.name || proxy.url || `#${index + 1}`)}</option>`,
+        );
+    });
+    select.hidden = false;
+    if (hint) {
+        hint.hidden = false;
+        hint.textContent = t("settings.apiStProxyHint");
+    }
+}
+
+function escapeHtml(value) {
+    return String(value ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+}
+
 function fillForm() {
     const settings = getSettings();
     const promptProfile = getPromptProfileById(settings.promptProfileId, settings);
@@ -128,6 +211,12 @@ function fillForm() {
     setValue("cc-provider-model", settings.independentApiConfig.model);
     setValue("cc-provider-url", settings.independentApiConfig.apiUrl);
     setValue("cc-provider-key", settings.independentApiConfig.apiKey);
+    setValue(
+        "cc-provider-transport",
+        settings.independentApiConfig.transport === "direct" ? "direct" : "relay",
+    );
+    refreshProviderUi();
+    void populateStProxyOptions();
     setValue("cc-prompt-profile", settings.promptProfileId);
     setValue("cc-prompt-system", promptProfile.systemPrompt);
     setValue("cc-prompt-user-template", promptProfile.userTemplate);
@@ -186,6 +275,7 @@ function bindSettingsEvents() {
             model: getValue("cc-provider-model").trim(),
             apiUrl: getValue("cc-provider-url").trim(),
             apiKey: getValue("cc-provider-key").trim(),
+            transport: currentTransport(),
         });
         updateSettings({
             summaryGenerationMode: getValue("cc-provider-mode") || settings.summaryGenerationMode,
@@ -419,6 +509,68 @@ function bindSettingsEvents() {
         refreshStatusPanel();
     });
 
+    // 只刷显隐；持久化交给上面 syncLiveGenerationSettings 的通用循环
+    document.getElementById("cc-provider-mode")?.addEventListener("change", () => {
+        refreshProviderUi();
+    });
+
+    document.getElementById("cc-provider-transport")?.addEventListener("change", () => {
+        updateIndependentApiConfig({ transport: currentTransport() });
+        refreshProviderUi();
+    });
+
+    document
+        .getElementById("cc-st-proxy-select")
+        ?.addEventListener("change", async (event) => {
+            const index = Number(event.target.value);
+            if (!Number.isInteger(index) || index < 0) {
+                return;
+            }
+            let proxies = [];
+            try {
+                const mod = await import("/scripts/openai.js");
+                proxies = Array.isArray(mod?.proxies) ? mod.proxies : [];
+            } catch {
+                return;
+            }
+            const proxy = proxies[index];
+            if (!proxy) {
+                return;
+            }
+            const apiUrl = String(proxy.url || "").trim();
+            const apiKey = String(proxy.password || "").trim();
+            const model = String(proxy.model || "").trim();
+            setValue("cc-provider-url", apiUrl);
+            if (apiKey) {
+                setValue("cc-provider-key", apiKey);
+            }
+            if (model) {
+                setValue("cc-provider-model", model);
+            }
+            updateIndependentApiConfig({
+                apiUrl,
+                apiKey,
+                ...(model ? { model } : {}),
+                transport: currentTransport(),
+            });
+
+            // 名称也跟着预设走：选完就不用再手打一遍
+            const name = String(proxy.name || "").trim();
+            if (!name) {
+                refreshStatusPanel();
+                return;
+            }
+            try {
+                saveCurrentApiProfile(name);
+                populateApiProfileOptions();
+                fillForm();
+                notify("success", t("toast.apiProfileImported", { name }));
+            } catch (error) {
+                notify("error", error.message);
+            }
+            refreshStatusPanel();
+        });
+
     document.getElementById("cc-api-save")?.addEventListener("click", () => {
         const currentProfileId = getValue("cc-api-profile-select");
         const currentProfile = listApiProfiles().find((profile) => profile.id === currentProfileId) || null;
@@ -430,6 +582,7 @@ function bindSettingsEvents() {
             model: getValue("cc-provider-model").trim(),
             apiUrl: getValue("cc-provider-url").trim(),
             apiKey: getValue("cc-provider-key").trim(),
+            transport: currentTransport(),
         });
 
         if (!currentProfile) {
@@ -446,7 +599,12 @@ function bindSettingsEvents() {
     });
 
     document.getElementById("cc-api-profile-save")?.addEventListener("click", () => {
-        const name = globalThis.prompt?.(t("apiProfilePrompt"));
+        // 已经选中一个配置时，直接覆盖它；只有在"手动配置"下才需要问名字
+        const activeId = getSettings().currentApiProfileId;
+        const active = activeId
+            ? listApiProfiles().find((profile) => profile.id === activeId) || null
+            : null;
+        const name = active ? active.name : globalThis.prompt?.(t("apiProfilePrompt"));
         if (!name) {
             return;
         }
@@ -458,11 +616,17 @@ function bindSettingsEvents() {
                 model: getValue("cc-provider-model").trim(),
                 apiUrl: getValue("cc-provider-url").trim(),
                 apiKey: getValue("cc-provider-key").trim(),
+                transport: currentTransport(),
             });
             saveCurrentApiProfile(name);
             populateApiProfileOptions();
             fillForm();
-            notify("success", t("toast.apiProfileSaved", { name }));
+            notify(
+                "success",
+                active
+                    ? t("toast.apiProfileUpdated", { name })
+                    : t("toast.apiProfileSaved", { name }),
+            );
             refreshStatusPanel();
         } catch (error) {
             notify("error", error.message);
@@ -564,6 +728,7 @@ function bindSettingsEvents() {
             model: getValue("cc-provider-model"),
             apiUrl: getValue("cc-provider-url"),
             apiKey: getValue("cc-provider-key"),
+            transport: currentTransport(),
         });
 
         updateSettings({

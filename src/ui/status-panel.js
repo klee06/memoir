@@ -16,10 +16,58 @@ import {
 import { revalidateChangedRanges } from "../services/range-revalidate-service.js";
 import { collectDuplicateGroups } from "../services/health-check-service.js";
 import { openDuplicatePanel } from "./duplicate-panel.js";
+import { getAutomationRuntime } from "../services/automation-service.js";
+import { getPromptProfileById, STYLE_PATCHES } from "../prompts/prompt-registry.js";
 import { onRefresh } from "./refresh-bus.js";
 
 const CHIP_LIMIT = 6;
 const expandedKeys = new Set();
+// 折叠组只存在当前面板生命周期里：每次打开都回到「收起」
+const openGroups = new Set();
+
+function groupShell(key, title, meta, metaWarn, body) {
+    const open = openGroups.has(key);
+    return `<div class="cc-group${open ? "" : " cc-group-collapsed"}" data-cc-group="${key}">
+        <button type="button" class="cc-group-head" data-cc-group-toggle="${key}" aria-expanded="${open}">
+            <span class="cc-group-name">${esc(title)}</span>
+            <span class="cc-group-meta${metaWarn ? " is-warn" : ""}">${esc(meta)}</span>
+            <i class="fa-solid fa-chevron-down cc-group-chevron"></i>
+        </button>
+        <div class="cc-group-body">${body}</div>
+    </div>`;
+}
+
+function floorsOf(ranges) {
+    return (ranges || []).reduce(
+        (sum, range) => sum + Math.max(0, Number(range.end) - Number(range.start) + 1),
+        0,
+    );
+}
+
+function modeLabel(mode) {
+    if (mode === "manual") return t("status.workMode.manual");
+    if (mode === "draft") return t("status.workMode.draft");
+    if (mode === "auto-approve") return t("status.workMode.auto");
+    return t("status.none");
+}
+
+function channelLabel(mode) {
+    if (mode === "shared-api") return t("status.channelShared");
+    if (mode === "independent-api") return t("status.channelIndependent");
+    return mode || t("status.none");
+}
+
+function presetLabel(profileId, settings) {
+    const custom = settings.customPromptProfiles || [];
+    const known = profileId === "main-archive" || custom.some((item) => item.id === profileId);
+    const profile = getPromptProfileById(profileId, settings);
+    return known ? profile.label : `${profile.label}${t("status.presetFallback")}`;
+}
+
+function styleLabel(patchId) {
+    if (!patchId || patchId === "none") return t("status.styleNone");
+    return STYLE_PATCHES.find((patch) => patch.id === patchId)?.label || patchId;
+}
 
 function rangeKey(range) {
     return `${range.start}-${range.end}`;
@@ -66,6 +114,7 @@ export function refreshStatusPanel() {
     if (!box) return;
 
     const settings = getSettings();
+    const runtime = getAutomationRuntime();
     const ranges = listApprovedRanges();
     const drafts = listDrafts();
     const activeDraft = getLatestActiveDraft();
@@ -84,13 +133,17 @@ export function refreshStatusPanel() {
     const duplicateKeys = new Set(duplicates.map((group) => group.key));
 
     box.innerHTML = `
-      <div class="cc-status-grid">
+      ${groupShell(
+          "overview",
+          t("status.overview"),
+          `${msgCount} ${t("status.floorsUnit")} · ${t("status.approvedCount")} ${approved}`,
+          false,
+          `<div class="cc-status-grid">
         <div class="cc-status-section">
           <div class="cc-status-heading">${t("status.chatId")}</div>
           <div class="cc-status-row"><span>${t("status.chatId")}</span><strong>${esc(chatId)}</strong></div>
           <div class="cc-status-row"><span>${t("status.messageCount")}</span><strong>${msgCount}</strong></div>
           <div class="cc-status-row"><span>${t("status.draftCount")}</span><strong>${drafts.length}</strong></div>
-          <div class="cc-status-row"><span>${t("status.activeDraft")}</span><strong>${esc(activeDraft ? activeDraft.id.slice(-8) : t("status.activeDraftNone"))}</strong></div>
         </div>
         <div class="cc-status-section">
           <div class="cc-status-heading">${t("status.approvedCount")}</div>
@@ -99,15 +152,26 @@ export function refreshStatusPanel() {
           <div class="cc-status-row"><span>${t("status.autoInject")}</span><strong class="${settings.autoInjectApproved ? "cc-status-on" : ""}">${settings.autoInjectApproved ? t("status.on") : t("status.off")}</strong></div>
         </div>
         <div class="cc-status-section">
-          <div class="cc-status-heading">${t("status.providerMode")}</div>
-          <div class="cc-status-row"><span>${t("status.providerMode")}</span><strong>${settings.summaryGenerationMode}</strong></div>
-          <div class="cc-status-row"><span>${t("status.independentReady")}</span><strong class="${ready ? "cc-status-on" : ""}">${ready ? t("status.yes") : t("status.no")}</strong></div>
-          <div class="cc-status-row"><span>${t("status.promptProfile")}</span><strong>${esc(settings.promptProfileId)}</strong></div>
-          <div class="cc-status-row"><span>${t("status.stylePatch")}</span><strong>${esc(settings.stylePatchId)}</strong></div>
+          <div class="cc-status-heading">${t("status.generationConfig")}</div>
+          <div class="cc-status-row"><span>${t("status.workMode")}</span><strong>${esc(modeLabel(runtime?.state?.()?.mode))}</strong></div>
+          <div class="cc-status-row"><span>${t("status.channel")}</span><strong>${esc(channelLabel(settings.summaryGenerationMode))}</strong></div>
+          <div class="cc-status-row"><span>${t("status.promptProfile")}</span><strong>${esc(presetLabel(settings.promptProfileId, settings))}</strong></div>
+          <div class="cc-status-row"><span>${t("status.stylePatch")}</span><strong>${esc(styleLabel(settings.stylePatchId))}</strong></div>
           <div class="cc-status-row"><span>${t("status.contentCompatibilityPatch")}</span><strong class="${settings.contentCompatibilityPatchEnabled ? "cc-status-on" : ""}">${settings.contentCompatibilityPatchEnabled ? t("status.on") : t("status.off")}</strong></div>
         </div>
-      </div>
-      <div class="cc-status-floors">
+      </div>`,
+      )}
+
+      ${groupShell(
+          "floors",
+          t("status.floors"),
+          changedFloors.length
+              ? t("status.metaChanged", { count: floorsOf(changedFloors) })
+              : pending.length
+                ? t("status.metaPending", { count: floorsOf(pending) })
+                : t("status.metaClear"),
+          changedFloors.length > 0,
+          `<div class="cc-status-floors">
         ${floorStatusItem(t("status.summarizedFloors"), summarized, {
             key: "summarized",
             duplicateKeys,
@@ -126,7 +190,17 @@ export function refreshStatusPanel() {
                     ? `<button type="button" id="cc-status-revalidate" class="cc-status-floor-btn" title="${esc(t("status.revalidateHint"))}">${esc(t("status.revalidate"))}</button>`
                     : "",
         })}
-      </div>`;
+      </div>`,
+      )}`;
+
+    box.querySelectorAll("[data-cc-group-toggle]").forEach((button) => {
+        button.addEventListener("click", () => {
+            const key = button.dataset.ccGroupToggle;
+            if (openGroups.has(key)) openGroups.delete(key);
+            else openGroups.add(key);
+            refreshStatusPanel();
+        });
+    });
 
     box.querySelectorAll("[data-toggle]").forEach((button) => {
         button.addEventListener("click", () => {

@@ -222,11 +222,19 @@ function modalHtml() {
 }
 function workspacePage() {
     return `<section class="cc-page active" data-cc-page="workspace">
-    <div class="cc-card" id="cc-automation-status" aria-live="polite">
-        <div class="cc-card-head"><strong>${t("automation.title")}</strong><span id="cc-automation-state"></span></div>
-        <div id="cc-automation-next" class="cc-hint"></div><div id="cc-automation-reason" class="cc-hint"></div>
+    <div class="cc-card cc-dash" id="cc-automation-status" aria-live="polite">
+        <div class="cc-dash-head">
+            <div class="cc-dash-title"><strong>${t("automation.title")}</strong><span id="cc-automation-state" class="cc-dash-badge"></span></div>
+            <span id="cc-automation-chip" class="cc-dash-chip"></span>
+        </div>
+        <div id="cc-automation-next" class="cc-dash-next"></div>
+        <div class="cc-dash-bar"><i id="cc-automation-progress"></i></div>
+        <div id="cc-automation-reason" class="cc-hint"></div>
         <div class="cc-actions"><button id="cc-automation-pause" class="cc-btn">${t("automation.pause")}</button><button id="cc-automation-resume" class="cc-btn">${t("automation.resume")}</button><button id="cc-automation-recover" class="cc-btn">${t("automation.recover")}</button><button id="cc-automation-undo" class="cc-btn">${t("automation.undo")}</button></div>
     </div>
+    <div class="cc-group cc-group-collapsed" data-cc-group="manual">
+        <button type="button" class="cc-group-head" aria-expanded="false"><span class="cc-group-name">${t("workspace.manualGroup")}</span><i class="fa-solid fa-chevron-down cc-group-chevron"></i></button>
+        <div class="cc-group-body">
     <div class="cc-card"><div class="cc-g3">
         <label class="cc-field"><span>${t("workspace.rangeStart")}</span><input id="cc-range-start" class="cc-input" type="number" min="1" step="1"></label>
         <label class="cc-field"><span>${t("workspace.rangeEnd")}</span><input id="cc-range-end" class="cc-input" type="number" min="1" step="1"></label>
@@ -234,6 +242,8 @@ function workspacePage() {
     </div><div class="cc-hint">${t("workspace.rangeHint")}</div></div>
     <div class="cc-card"><label class="cc-field"><span>${t("workspace.filterFragments")}</span><textarea id="cc-summary-filter-fragments" class="cc-textarea" rows="3" placeholder="${t("workspace.filterFragmentsPlaceholder")}"></textarea></label><div class="cc-hint">${t("workspace.filterHint")}</div></div>
     <div class="cc-actions"><button id="cc-fill-next-range" class="cc-btn">${t("workspace.fillRange")}</button><button id="cc-generate-draft" class="cc-btn">${t("workspace.generateDraft")}</button><button id="cc-approve-draft" class="cc-btn">${t("workspace.approveDraft")}</button><button id="cc-reject-draft" class="cc-btn">${t("workspace.rejectDraft")}</button><button id="cc-save-settings" class="cc-btn">${t("workspace.saveSettings")}</button></div>
+        </div>
+    </div>
     <div class="cc-card cc-pre" id="cc-draft-preview">${t("workspace.noDraft")}</div>
 </section>`;
 }
@@ -343,9 +353,12 @@ function settingsPage() {
     <div class="cc-card cc-collapsible cc-collapsed">
         <div class="cc-card-head cc-collapse-toggle"><strong>API</strong><i class="fa-solid fa-chevron-down cc-collapse-icon"></i></div>
         <div class="cc-collapse-body">
-        <div class="cc-g2"><label class="cc-field"><span>${t("settings.providerMode")}</span><select id="cc-provider-mode" class="cc-input"><option value="shared-api">${t("settings.providerModeShared")}</option><option value="independent-api">${t("settings.providerModeIndependent")}</option></select></label><label class="cc-field"><span>${t("settings.apiProfile")}</span><select id="cc-api-profile-select" class="cc-input"><option value="">${t("settings.apiProfileManual")}</option></select></label></div>
+        <div class="cc-g2"><label class="cc-field"><span>${t("settings.providerMode")}</span><select id="cc-provider-mode" class="cc-input"><option value="shared-api">${t("settings.providerModeShared")}</option><option value="independent-api">${t("settings.providerModeIndependent")}</option></select><div class="cc-hint" id="cc-provider-mode-hint"></div></label><label class="cc-field"><span>${t("settings.apiProfile")}</span><select id="cc-api-profile-select" class="cc-input"><option value="">${t("settings.apiProfileManual")}</option></select></label></div>
+        <div id="cc-api-independent-fields">
+        <div class="cc-g2"><label class="cc-field"><span>${t("settings.apiTransport")}</span><select id="cc-provider-transport" class="cc-input"><option value="relay">${t("settings.apiTransportRelay")}</option><option value="direct">${t("settings.apiTransportDirect")}</option></select><div class="cc-hint" id="cc-provider-transport-hint"></div></label><label class="cc-field"><span>${t("settings.apiStProxy")}</span><select id="cc-st-proxy-select" class="cc-input" hidden><option value="">${t("settings.apiStProxyNone")}</option></select><div class="cc-hint" id="cc-st-proxy-hint" hidden></div></label></div>
         <div class="cc-g2"><label class="cc-field"><span>${t("settings.apiUrl")}</span><input id="cc-provider-url" class="cc-input" type="text" placeholder="https://..."></label><label class="cc-field"><span>${t("settings.apiKey")}</span><input id="cc-provider-key" class="cc-input" type="password"></label></div>
         <div class="cc-g2"><label class="cc-field"><span>${t("settings.model")}</span><div class="cc-input-row"><input id="cc-provider-model" class="cc-input" type="text"><button id="cc-fetch-models" class="cc-btn cc-btn-sm" title="Fetch Models"><i class="fa-solid fa-rotate"></i></button></div></label><label class="cc-field"><span>&nbsp;</span><select id="cc-model-list" class="cc-input" style="display:none;"></select></label></div>
+        </div>
         <div class="cc-actions"><button id="cc-api-save" class="cc-btn">${t("settings.apiSave")}</button><button id="cc-api-profile-save" class="cc-btn">${t("settings.apiProfileSave")}</button><button id="cc-api-profile-delete" class="cc-btn">${t("settings.apiProfileDelete")}</button></div>
         </div>
     </div>
@@ -510,11 +523,14 @@ function bindPanelChrome() {
             const { fetchAvailableModels, notify } =
                 await import("../utils.js");
             const url = document.getElementById("cc-provider-url")?.value,
-                key = document.getElementById("cc-provider-key")?.value;
+                key = document.getElementById("cc-provider-key")?.value,
+                transport =
+                    document.getElementById("cc-provider-transport")?.value ||
+                    "relay";
             const mi = document.getElementById("cc-provider-model"),
                 ml = document.getElementById("cc-model-list");
             try {
-                const models = await fetchAvailableModels(url, key);
+                const models = await fetchAvailableModels(url, key, transport);
                 if (!models.length) {
                     notify("warning", "未找到可用模型");
                     return;
@@ -993,6 +1009,8 @@ const CSS = `
 .cc-group-head:focus-visible{outline:2px solid var(--cc-accent);outline-offset:-2px}
 .cc-group-name{display:inline-flex;align-items:center;gap:8px}
 .cc-group-name::before{content:"";width:3px;height:13px;border-radius:2px;background:var(--cc-accent);opacity:.85}
+.cc-group-meta{margin-left:auto;margin-right:2px;font-size:11.5px;font-weight:500;color:var(--cc-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:58%}
+.cc-group-meta.is-warn{color:#c9973f}
 .cc-group-chevron{font-size:11px;color:var(--cc-dim);transition:transform .2s ease}
 .cc-group:not(.cc-group-collapsed) .cc-group-chevron{transform:rotate(180deg)}
 .cc-group-body{display:flex;flex-direction:column;padding:0 8px 8px;border-top:1px solid color-mix(in srgb,var(--cc-border) 30%,transparent)}
@@ -1009,7 +1027,10 @@ const CSS = `
 .cc-page[data-cc-page="settings"]>.cc-card+.cc-card,
 .cc-page[data-cc-page="settings"]>.cc-card+.cc-group,
 .cc-page[data-cc-page="settings"]>.cc-group+.cc-group,
-.cc-page[data-cc-page="settings"]>.cc-group+.cc-card{margin-top:12px}.cc-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}.cc-card-head strong{font-size:14px}
+.cc-page[data-cc-page="settings"]>.cc-group+.cc-card,
+.cc-page[data-cc-page="summary"]>.cc-card+.cc-group,
+.cc-page[data-cc-page="summary"]>.cc-group+.cc-group,
+.cc-page[data-cc-page="summary"]>.cc-group+.cc-card{margin-top:12px}.cc-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}.cc-card-head strong{font-size:14px}
 #cc-automation-options{margin-top:10px}#cc-automation-hide-row{margin-top:10px}#cc-automation-profile{overflow-wrap:anywhere;margin-top:10px}#cc-automation-status{margin-bottom:10px}#cc-automation-reason:empty{display:none}.cc-modal [hidden]{display:none!important}
 #cc-automation-toggle{width:36px;min-height:36px;color:var(--cc-text);background:none;border:0;padding:0;flex-shrink:0}
 .cc-automation-title{display:flex;align-items:center;gap:10px;min-width:0}.cc-automation-title .cc-btn{flex-shrink:0}
@@ -1104,6 +1125,24 @@ const CSS = `
 .cc-fs-textarea{flex:1!important;min-height:0!important;border:none!important;border-radius:0!important;resize:none!important;padding:14px 16px!important;font-size:.9em!important;line-height:1.6!important}
 
 /* Status panel */
+.cc-dash{display:flex;flex-direction:column;gap:9px}
+.cc-dash-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.cc-dash-title{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
+.cc-dash-title strong{font-size:1em}
+.cc-dash-badge{font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;background:color-mix(in srgb,var(--cc-accent) 14%,transparent);color:var(--cc-accent);white-space:nowrap}
+.cc-dash-badge[data-tone="warn"]{background:rgba(201,151,63,.16);color:#c9973f}
+.cc-dash-badge[data-tone="ok"]{background:rgba(79,157,107,.16);color:#4f9d6b}
+.cc-dash-badge:empty{display:none}
+.cc-dash-chip{font-size:11px;color:var(--cc-dim);border:1px solid color-mix(in srgb,var(--cc-border) 55%,transparent);border-radius:999px;padding:2px 9px;white-space:nowrap;flex-shrink:0}
+.cc-dash-chip:empty{display:none}
+.cc-dash-next{font-size:.88em;line-height:1.55;color:var(--cc-text)}
+.cc-dash-range{font-weight:700;font-variant-numeric:tabular-nums;color:var(--cc-accent)}
+.cc-dash-note{color:var(--cc-dim)}
+.cc-dash-note.is-warn{color:#c9973f}
+.cc-dash-bar{height:4px;border-radius:999px;background:color-mix(in srgb,var(--cc-border) 45%,transparent);overflow:hidden}
+.cc-dash-bar>i{display:block;height:100%;width:0;border-radius:999px;background:var(--cc-accent);transition:width .35s ease}
+.cc-dash .cc-actions{margin-top:2px}
+.cc-dash #cc-automation-reason{margin-top:0}
 .cc-status-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin-bottom:12px}
 .cc-status-section{border:1px solid color-mix(in srgb,var(--cc-border) 35%,transparent);border-radius:12px;padding:10px 12px;background:color-mix(in srgb,var(--cc-field) 60%,transparent)}
 .cc-status-heading{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--cc-accent);margin-bottom:8px}
@@ -1266,7 +1305,9 @@ const CSS = `
     .cc-theme-grid{grid-template-columns:repeat(2,1fr)}
     .cc-card{padding:10px}
     .cc-actions,.cc-action-row{gap:6px}
-    .cc-btn{padding:6px 12px;font-size:12px;min-height:32px}
+    .cc-btn{padding:7px 12px;font-size:12px;min-height:36px}
+    /* 主操作给足热区，次要按钮维持 36，避免整行被撑成两排 */
+    .cc-btn.cc-btn-accent,.cc-page[data-cc-page="workspace"] #cc-generate-draft{min-height:40px}
     .cc-fs-overlay{border-radius:16px}
     .cc-fs-header{padding:10px 12px}
     .cc-fs-textarea{padding:10px 12px!important;font-size:.85em!important}
@@ -1280,7 +1321,7 @@ const CSS = `
     .cc-search-input{flex:1 1 100%;min-width:0}
     .cc-search-nav{margin-right:auto}
     .cc-undo-group{margin-left:auto}
-    .cc-icon-btn{width:34px;height:34px}
+    .cc-icon-btn{width:36px;height:36px}
     .cc-status-floor-values{justify-content:flex-start}
     .cc-status-floor-item{flex-wrap:wrap}
     .cc-status-floor-label{flex:1 1 100%}

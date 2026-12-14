@@ -64,6 +64,7 @@ export function saveCurrentApiProfile(name) {
         apiUrl: settings.independentApiConfig.apiUrl || "",
         apiKey: settings.independentApiConfig.apiKey || "",
         model: settings.independentApiConfig.model || "",
+        transport: settings.independentApiConfig.transport === "direct" ? "direct" : "relay",
         summaryGenerationMode: normalizeApiProfileMode({
             summaryGenerationMode: settings.summaryGenerationMode,
         }),
@@ -73,6 +74,7 @@ export function saveCurrentApiProfile(name) {
         existing.apiUrl = snapshot.apiUrl;
         existing.apiKey = snapshot.apiKey;
         existing.model = snapshot.model;
+        existing.transport = snapshot.transport;
         existing.summaryGenerationMode = snapshot.summaryGenerationMode;
         settings.currentApiProfileId = existing.id;
     } else {
@@ -106,6 +108,7 @@ export function saveActiveApiProfile() {
     profile.apiUrl = settings.independentApiConfig.apiUrl || "";
     profile.apiKey = settings.independentApiConfig.apiKey || "";
     profile.model = settings.independentApiConfig.model || "";
+    profile.transport = settings.independentApiConfig.transport === "direct" ? "direct" : "relay";
     profile.summaryGenerationMode = normalizeApiProfileMode({
         summaryGenerationMode: settings.summaryGenerationMode,
     });
@@ -133,6 +136,7 @@ export function applyApiProfile(profileId) {
         apiUrl: profile.apiUrl || "",
         apiKey: profile.apiKey || "",
         model: profile.model || "",
+        transport: profile.transport === "direct" ? "direct" : "relay",
     };
     settings.summaryGenerationMode = normalizeApiProfileMode(profile);
 
@@ -184,8 +188,12 @@ function migrateLegacySettings(bucket) {
         DEFAULT_SETTINGS.fusionResponseLength,
     );
     bucket.independentApiConfig ||= structuredClone(DEFAULT_SETTINGS.independentApiConfig);
+    // 老配置没有 transport 字段：默认走"经酒馆转发"，这是修手机端 failed to fetch 的关键
+    bucket.independentApiConfig.transport =
+        bucket.independentApiConfig.transport === "direct" ? "direct" : "relay";
     bucket.apiProfiles = (bucket.apiProfiles || []).map((profile) => ({
         ...profile,
+        transport: profile.transport === "direct" ? "direct" : "relay",
         summaryGenerationMode: normalizeApiProfileMode(profile),
     }));
     bucket.currentApiProfileId ||= "";

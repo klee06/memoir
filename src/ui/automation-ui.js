@@ -1,7 +1,9 @@
 import { t } from "../i18n.js";
 import { notify } from "../utils.js";
 import { getSettings } from "../state/settings-store.js";
-import { selectAutomaticRange, automaticProviderReady } from "../services/automation-policy.js";
+import { getPromptProfileById, STYLE_PATCHES } from "../prompts/prompt-registry.js";
+import { automaticProviderReady, predictNextRange } from "../services/automation-policy.js";
+import { getSummarizedRanges } from "../services/range-state-service.js";
 import { renderCurrentDraft } from "./draft-panel.js";
 import { refreshSegmentsPanel } from "./segments-panel.js";
 import { refreshStatusPanel } from "./status-panel.js";
@@ -10,12 +12,71 @@ import { refreshInjectionDepthControl } from "./injection-depth-control.js";
 let runtime;
 let renderedKey = null;
 let formDirty = false;
+let savedTickTimer = null;
 const byId = id => document.getElementById(`cc-automation-${id}`);
 
 function reasonText(code) {
     const key = `automation.reason.${code}`;
     const text = t(key);
     return text === key ? t("automation.reason.generation-failed") : text;
+}
+
+/**
+ * 仪表盘的「下一批」：按参数预测区间，哪怕聊天还没长到那层。
+ * 只是展示，不参与选批——真正的选批仍然走 selectAutomaticRange。
+ */
+function renderNextLine(config, messages, ranges) {
+    const el = byId("next");
+    if (!el) return;
+    const settings = getSettings();
+    const manual = config.mode === "manual";
+    const size = manual
+        ? Number(settings.defaultRangeSize) || 20
+        : Number(config.batchSize);
+    const predicted = predictNextRange(messages, ranges, {
+        batchSize: size,
+        keepRecent: manual ? 1 : Number(config.keepRecent),
+        skipZeroFloor: !!config.skipZeroFloor,
+    });
+    const label = manual
+        ? t("automation.nextManual")
+        : t("automation.nextLabel");
+    const range = `<span class="cc-dash-range">${predicted.startFloor}–${predicted.endFloor}</span>`;
+
+    // 半自动是手填区间，不需要"还差几楼"，只给一个按默认大小的预估
+    if (
+        manual &&
+        (predicted.state === "ready" || predicted.state === "waiting")
+    ) {
+        el.innerHTML = `${label} ${range} <span class="cc-dash-note">${t("automation.nextManualNote", {
+            size,
+        })}</span>`;
+        return;
+    }
+
+    switch (predicted.state) {
+        case "ready":
+            el.innerHTML = `${label} ${range} <span class="cc-dash-note">${t("automation.nextReady")}</span>`;
+            return;
+        case "waiting":
+            el.innerHTML = `${label} ${range} <span class="cc-dash-note is-warn">${t("automation.nextMissing", {
+                count: predicted.missing,
+            })}</span>`;
+            return;
+        case "gap":
+            el.innerHTML = `${label} ${range} <span class="cc-dash-note is-warn">${t("automation.nextGap", {
+                floor: predicted.gapAt,
+            })}</span>`;
+            return;
+        case "complete":
+            el.textContent = t("automation.nextComplete");
+            return;
+        case "empty":
+            el.textContent = t("automation.nextEmpty");
+            return;
+        default:
+            el.textContent = t("automation.nextInvalid");
+    }
 }
 
 export function mountAutomationUi(service) {
@@ -45,14 +106,65 @@ export function mountAutomationUi(service) {
         const patch = { mode: byId("mode").value, batchSize: Number(byId("batch").value),
             keepRecent: Number(byId("keep").value), hideAfterApprove: byId("hide").checked };
         if (patch.mode !== "manual" && !runtime.host.capable()) throw { code: "capability-unavailable" };
-        // settingsOnly：只改配置时不该被"消息指纹"挡住（分支里指纹天然会对不上）
-        await runtime.manual(async target => {
-            const reason = patch.mode === "manual" ? "" : automaticProviderReady(getSettings());
-            Object.assign(runtime.state(), patch, { paused: !!reason, reason, status: reason ? "paused" : "waiting" });
-            await runtime.actions.saveState(target);
-        }, { settingsOnly: true });
-        formDirty = false;
-        if (patch.mode !== "manual") runtime.schedule();
+        // 点击立刻反馈，别让人以为没点到（manual 可能等好几秒）
+        const button = byId("save");
+        const label = button?.textContent || "";
+        if (button) {
+            button.dataset.busy = "1";
+            button.disabled = true;
+            button.textContent = t("automation.saving");
+        }
+        try {
+            // settingsOnly：只改配置时不该被"消息指纹"挡住（分支里指纹天然会对不上）
+            await runtime.manual(async target => {
+                const reason = patch.mode === "manual" ? "" : automaticProviderReady(getSettings());
+                Object.assign(runtime.state(), patch, { paused: !!reason, reason, status: reason ? "paused" : "waiting" });
+                await runtime.actions.saveState(target);
+            }, { settingsOnly: true });
+            formDirty = false;
+            if (patch.mode !== "manual") runtime.schedule();
+
+            // 保存后立刻算一遍「下一批」，让提示带上真实结果
+            const ranges =
+                runtime.host.context().chatMetadata?.extensions?.chat_compactor
+                    ?.approvedRanges || [];
+            const predicted = predictNextRange(
+                runtime.host.context().chat || [],
+                ranges,
+                {
+                    batchSize: patch.batchSize,
+                    keepRecent: patch.keepRecent,
+                    skipZeroFloor: !!runtime.state().skipZeroFloor,
+                },
+            );
+            const range =
+                predicted.startFloor !== undefined
+                    ? `${predicted.startFloor}–${predicted.endFloor}`
+                    : "";
+            notify(
+                "success",
+                range
+                    ? t("toast.automationSaved", { range })
+                    : t("toast.automationSavedAll"),
+            );
+
+            if (button) {
+                button.dataset.busy = "";
+                button.disabled = false;
+                button.textContent = t("automation.savedTick");
+                clearTimeout(savedTickTimer);
+                savedTickTimer = setTimeout(() => {
+                    button.textContent = label;
+                }, 1500);
+            }
+        } catch (error) {
+            if (button) {
+                button.dataset.busy = "";
+                button.disabled = false;
+                button.textContent = label;
+            }
+            throw error;
+        }
     });
     action("pause", async () => {
         runtime.state().paused = true;
@@ -168,17 +280,39 @@ export function refreshAutomationUi(force = false) {
                     ? config.status
                     : config.status || "waiting";
     byId("state").textContent = t(`automation.state.${state}`);
+    byId("state").dataset.tone =
+        state === "paused" || state === "awaiting-review"
+            ? "warn"
+            : state === "completed" || state === "saved"
+              ? "ok"
+              : "";
     const store =
         runtime.host.context().chatMetadata?.extensions?.chat_compactor || {};
-    const selected = selectAutomaticRange(
-        runtime.host.context().chat || [],
-        store.approvedRanges || [],
-        config,
-        Symbol.for("ignore"),
+    const messages = runtime.host.context().chat || [];
+    const ranges = store.approvedRanges || [];
+
+    // 模式 chip：一眼看出现在按哪种模式、每批几楼在跑
+    const chip = byId("chip");
+    if (chip) {
+        chip.textContent = `${t(`automation.modeShort.${config.mode}`)} · ${t("automation.chipBatch", {
+            size: config.batchSize,
+            keep: config.keepRecent,
+        })}`;
+    }
+    renderNextLine(config, messages, ranges);
+
+    // 进度条：已总结楼层占比，纯展示
+    const totalFloors = messages.length;
+    const doneFloors = (getSummarizedRanges() || []).reduce(
+        (sum, range) => sum + Math.max(0, range.end - range.start + 1),
+        0,
     );
-    byId("next").textContent = selected.range
-        ? `${t("automation.next")}: ${selected.range.startFloor}–${selected.range.endFloor} · ${t("automation.keepRecent")}: ${config.keepRecent}`
-        : reasonText(selected.reason || "waiting");
+    const bar = byId("progress");
+    if (bar) {
+        bar.style.width = totalFloors
+            ? `${Math.min(100, Math.round((doneFloors / totalFloors) * 100))}%`
+            : "0%";
+    }
     const reason = byId("reason");
     const lastError = config.lastError;
     if (reason) {
@@ -190,8 +324,24 @@ export function refreshAutomationUi(force = false) {
         reason.style.color = lastError ? "#c0392b" : "";
     }
     const settings = getSettings();
-    byId("profile").textContent =
-        `${t("automation.profile")}: ${settings.promptProfileId} / ${settings.stylePatchId} / ${settings.summaryGenerationMode}${settings.summaryGenerationMode === "independent-api" ? ` / ${settings.independentApiConfig?.model || t("automation.profileUnset")}` : ""}`;
+    // 这里以前直接拼 main-archive / none / independent-api，用户看不出是什么
+    const preset = getPromptProfileById(settings.promptProfileId, settings);
+    const style =
+        !settings.stylePatchId || settings.stylePatchId === "none"
+            ? t("status.styleNone")
+            : STYLE_PATCHES.find((patch) => patch.id === settings.stylePatchId)?.label ||
+              settings.stylePatchId;
+    const channel =
+        settings.summaryGenerationMode === "shared-api"
+            ? t("status.channelShared")
+            : t("status.channelIndependent");
+    const model =
+        settings.summaryGenerationMode === "independent-api"
+            ? settings.independentApiConfig?.model || t("automation.profileUnset")
+            : "";
+    byId("profile").textContent = [channel, model, preset.label, style]
+        .filter(Boolean)
+        .join(" · ");
     const unresolved =
         config.journal &&
         !["completed", "undone", "invalidated"].includes(config.journal.phase);

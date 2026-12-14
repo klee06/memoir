@@ -1,5 +1,6 @@
 import { getSettings } from "../../state/settings-store.js";
-import { normalizeChatCompletionsUrl } from "../../utils.js";
+import { normalizeChatCompletionsUrl, toRelayBase } from "../../utils.js";
+import { relayChatCompletion } from "./st-relay.js";
 
 const REQUEST_TIMEOUT_MS = 120_000;
 
@@ -12,6 +13,10 @@ export function abortCurrentGeneration() {
     }
 }
 
+function transportOf(settings) {
+    return settings?.independentApiConfig?.transport === "direct" ? "direct" : "relay";
+}
+
 export async function runCustomSummaryProvider(request, { settings = getSettings(), signal } = {}) {
     const { apiUrl, apiKey, model } = settings.independentApiConfig;
     const maxTokens = Number(request.maxTokens);
@@ -22,7 +27,7 @@ export async function runCustomSummaryProvider(request, { settings = getSettings
 
     const controller = new AbortController();
     let timedOut = false;
-    const abort = () => controller.abort(signal.reason);
+    const abort = () => controller.abort(signal?.reason);
     if (signal?.aborted) abort();
     signal?.addEventListener("abort", abort, { once: true });
     if (!signal) {
@@ -35,32 +40,37 @@ export async function runCustomSummaryProvider(request, { settings = getSettings
     }, REQUEST_TIMEOUT_MS);
 
     try {
-        const response = await fetch(normalizeChatCompletionsUrl(apiUrl), {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
-            },
-            body: JSON.stringify({
-                model,
-                messages: [
-                    { role: "system", content: request.promptBundle.systemPrompt },
-                    { role: "user", content: request.promptBundle.userPrompt },
-                ],
-                ...(maxTokens > 0 ? { max_tokens: maxTokens } : {}),
-                temperature: 0.2,
-                stream: false,
-            }),
-            signal: controller.signal,
-        });
+        const messages = [
+            { role: "system", content: request.promptBundle.systemPrompt },
+            { role: "user", content: request.promptBundle.userPrompt },
+        ];
 
-        if (!response.ok) {
-            const errorText = await response.text();
-            throw new Error(`Custom provider failed: ${response.status} ${response.statusText} ${errorText}`);
+        let data;
+        if (transportOf(settings) === "relay") {
+            // 经酒馆服务端转发：手机端不会再因为 CORS 报 failed to fetch
+            data = await relayChatCompletion(
+                {
+                    apiBase: toRelayBase(apiUrl),
+                    apiKey,
+                    model,
+                    messages,
+                    maxTokens,
+                    temperature: 0.2,
+                },
+                { signal: controller.signal },
+            );
+        } else {
+            data = await directChatCompletion({
+                apiUrl,
+                apiKey,
+                model,
+                messages,
+                maxTokens,
+                signal: controller.signal,
+            });
         }
 
-        const data = await response.json();
-        const rawText = extractMessageContent(data?.choices?.[0]?.message);
+        const rawText = extractMessageContent(data?.choices?.[0]?.message) || String(data?.choices?.[0]?.text || "");
 
         const archiveSummary = String(rawText || "").trim();
         return {
@@ -87,6 +97,31 @@ export async function runCustomSummaryProvider(request, { settings = getSettings
         signal?.removeEventListener("abort", abort);
         if (activeController === controller) activeController = null;
     }
+}
+
+async function directChatCompletion({ apiUrl, apiKey, model, messages, maxTokens, signal }) {
+    const response = await fetch(normalizeChatCompletionsUrl(apiUrl), {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json",
+            ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+        },
+        body: JSON.stringify({
+            model,
+            messages,
+            ...(maxTokens > 0 ? { max_tokens: maxTokens } : {}),
+            temperature: 0.2,
+            stream: false,
+        }),
+        signal,
+    });
+
+    if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error(`Custom provider failed: ${response.status} ${response.statusText} ${errorText}`);
+    }
+
+    return response.json();
 }
 
 function extractMessageContent(message) {

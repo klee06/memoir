@@ -9,6 +9,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
         model: "",
         apiUrl: "",
         apiKey: "",
+        // relay：经酒馆服务端转发（推荐，手机端不会被 CORS 卡）；
+        // direct：浏览器直连（老行为）
+        transport: "relay",
     },
     apiProfiles: [],
     currentApiProfileId: "",
