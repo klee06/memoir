@@ -26,6 +26,7 @@ import { buildAndMountPanel } from "../ui/panel.js";
 import { mountReminders, scheduleReminderCheck } from "../ui/reminder-ui.js";
 import {
     hasUnsavedSummaryEdits,
+    refreshHealthOnly,
     refreshSegmentsPanel,
 } from "../ui/segments-panel.js";
 import {
@@ -84,6 +85,12 @@ export async function initializeApp() {
         onChange: () => {
             refreshAutomationUi();
             scheduleReminderCheck();
+        },
+        // 手动操作收尾后体检区要重画一次：锁没了，残留的「卡死」提示得跟着消失。
+        // 只刷体检那一小块，不重建面板 —— 塞进 onChange 会导致高频重建、
+        // 打断输入；用整块 refreshSegmentsPanel 又会被焦点/早退逻辑跳过。
+        onManualSettled: () => {
+            refreshHealthOnly();
         },
         processRange: actions.processRange,
         actions,

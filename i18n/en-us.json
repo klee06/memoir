@@ -424,6 +424,8 @@
   "automation.reason.result-needs-review": "The result includes fallback content, a warning, or a recognized error. It was not automatically adopted or hidden.",
   "automation.reason.generation-failed": "The automatic operation failed and paused. Source text and existing summaries are retained. Review before resuming.",
   "automation.reason.timeout": "The summary API did not respond in time (the stream may have been cut or rejected). This round was stopped.",
+  "automation.reason.relay-no-csrf": "Could not obtain SillyTavern's request credentials, so this request was not sent. Refresh the page and try again; if it keeps happening, this version of SillyTavern changed its interface.",
+  "automation.reason.empty-response": "The API returned an empty response with no usable text.",
   "automation.lastError": "Last automatic summary failed",
   "automation.reason.cancelled": "Task cancelled. Automatic processing did not continue.",
   "automation.reason.chat-changed": "The chat changed. The old task cannot write to this chat.",

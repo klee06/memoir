@@ -14,6 +14,7 @@ import {
 import { stripSummaryHeaderLines } from "../utils.js";
 import { DEFAULT_SETTINGS } from "../state/defaults.js";
 import { runSummaryProvider } from "./provider-router.js";
+import { isEmptyOutputError } from "./retry-policy.js";
 import { hashMessageRange } from "./segment-hash-service.js";
 
 const RECOVERY_MIN_RESPONSE_LENGTH = 800;
@@ -304,10 +305,7 @@ function hasUsableFusion(response) {
 }
 
 function shouldRetryFusionFailure(error) {
-    const text = String(error?.message || error || "").toLowerCase();
-    return /empty|content[_ -]?filter|filtered|moderation|safety|policy|blocked|refus/.test(
-        text,
-    );
+    return isEmptyOutputError(error);
 }
 
 function buildLocalFusionFallbackBody(targetBlocks, reason) {

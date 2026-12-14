@@ -73,6 +73,13 @@ export async function runCustomSummaryProvider(request, { settings = getSettings
         const rawText = extractMessageContent(data?.choices?.[0]?.message) || String(data?.choices?.[0]?.text || "");
 
         const archiveSummary = String(rawText || "").trim();
+        if (!archiveSummary) {
+            // 以前空正文会当成功返回，一路飘到上层才被兜住，中间没有重试机会。
+            // 在这里就判定失败，让空回重试和本地兜底按正常路径接管。
+            throw Object.assign(new Error("接口返回了空内容"), {
+                code: "empty-response",
+            });
+        }
         return {
             rawText,
             parseError: "",

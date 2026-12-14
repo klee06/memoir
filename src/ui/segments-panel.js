@@ -72,7 +72,19 @@ let lastSearchPos = -1;
 let tokenRenderVersion = 0;
 let renderedChatKey = "";
 let renderedFusing = false;
+// 上一屏有没有画「操作锁卡死」提示。用来判断这次刷新要不要重画：
+// 只比布尔值，不比秒数——秒数每次都变，比了就永远不会走早退。
+let renderedLockVisible = false;
 const unsavedEditors = new Map();
+
+/**
+ * 当前该不该显示「操作锁卡死」。
+ * 融合执行中一律不显示：那是正常长跑，不是卡死。
+ */
+function currentLockState() {
+    if (isFusing) return null;
+    return getAutomationRuntime()?.stuck?.() || null;
+}
 
 export function hasUnsavedSummaryEdits() {
     const textarea = document.getElementById("cc-cumulative-summary");
@@ -121,12 +133,14 @@ export function refreshSegmentsPanel(force = false) {
     }
 
     const summary = getCumulativeSummary();
+    const lockVisible = Boolean(currentLockState());
     if (
         !force &&
         activeTextarea &&
         renderedChatKey === chatKey &&
         activeTextarea.dataset.savedValue === summary &&
-        renderedFusing === isFusing
+        renderedFusing === isFusing &&
+        renderedLockVisible === lockVisible
     ) {
         // 界面不用重画，但"能不能撤/撤什么"必须跟着库里状态走
         ensureHistory();
@@ -134,6 +148,7 @@ export function refreshSegmentsPanel(force = false) {
         return;
     }
     renderedFusing = isFusing;
+    renderedLockVisible = lockVisible;
     // 换聊天就重建历史：绝不能拿上一个聊天的快照去撤当前聊天。
     // 只清旧聊天的栈，别把新聊天已经持久化的历史一起删掉。
     if (renderedChatKey && renderedChatKey !== chatKey) resetHistory(renderedChatKey);
@@ -369,7 +384,7 @@ function renderHealth() {
     const issues = report.issues.slice();
 
     // 操作锁卡死：只有检测到（或刚被 busy 拦过）才出现，释放后自动消失
-    const lockState = getAutomationRuntime()?.stuck?.();
+    const lockState = currentLockState();
     if (lockState) {
         const stageKey = `health.stage.${lockState.stage}`;
         const stageText = t(stageKey);
@@ -469,6 +484,15 @@ function refreshHealthSection() {
     section.replaceWith(next);
     bindHealth(root);
     return true;
+}
+
+/**
+ * 只重画体检区。手动操作收尾后用它：
+ * 不重建整块面板，输入框内容和焦点都不受影响，
+ * 也就不会因为「输入框有焦点」被早退逻辑整段跳过。
+ */
+export function refreshHealthOnly() {
+    if (!refreshHealthSection()) refreshSegmentsPanel();
 }
 
 function bindHealth(root) {
@@ -1549,7 +1573,7 @@ function bindActions(root) {
             if (!picked) return;
             try {
                 await withManualOperation(
-                    async () => {
+                    async (target, { markSettling } = {}) => {
                         const si = picked.start;
                         const ei = picked.end;
                         isFusing = true;
@@ -1583,6 +1607,8 @@ function bindActions(root) {
                             // 写库已经落定，后面还有注入同步等 await，
                             // 不能让 isFusing 卡住撤销按钮。
                             isFusing = false;
+                            // 告诉锁：进入收尾阶段了，别再用"长跑 5 分钟"衡量
+                            markSettling?.();
                             refreshSegmentsPanel();
                         }
                         await syncInjectionPrompt();
@@ -1605,7 +1631,9 @@ function bindActions(root) {
                         else
                             notify("success", t("toast.fusionDone") + backupHint);
                     },
-                    { invalidate: true },
+                    // 融合是唯一会跑几十秒到几分钟的手动操作：
+                    // 网络 + 落盘期间不能按普通 45 秒判卡死
+                    { invalidate: true, longRunning: true },
                 );
             } catch (e) {
                 notify("error", translateOperationError(e));

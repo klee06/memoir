@@ -754,6 +754,7 @@ export function createAutomationService({
     hasDraft = () => false,
     isEditing = () => false,
     onChange = () => {},
+    onManualSettled = () => {},
     processRange,
     ignoreSymbol,
     actions,
@@ -766,10 +767,21 @@ export function createAutomationService({
     let stageSince = Date.now();
     // 手动操作被 busy 拦下时记录时间，供体检面板提示「释放」
     let busyNoticeAt = 0;
-    // 没有活跃任务却卡在非 idle 状态超过这个时间，才算死锁
+    // 没有活跃任务却卡在非 idle 状态超过这个时间，才算是死锁
     const STUCK_MS = 45000;
+    // 长跑型手动操作（融合：网络请求 + 落盘）的正常耗时远超 45 秒，
+    // 按普通阈值判会每都误报。给它一个宽松上限：
+    // 正常融合实测 2 分钟左右，5 分钟还没完才是真挂死。
+    const LONG_RUNNING_MS = 5 * 60 * 1000;
+    // 融合出结果后还剩注入同步等收尾步骤，这些都是本地操作，
+    // 20 秒还没走完就说明卡住了。
+    const SETTLE_MS = 20000;
     let manualBusy = false;
     let manualSince = 0;
+    // 本次手动操作是否允许长时间执行（融合）
+    let manualLongRunning = false;
+    // 0 = 未进入收尾；>0 = 收尾开始时间。收尾阶段改用 SETTLE_MS 判定
+    let settleSince = 0;
     let lastTrigger = "";
     let generationTimedOut = false;
 
@@ -1064,16 +1076,30 @@ export function createAutomationService({
         /**
          * 卡死检测：只有「没有活跃任务却停在非 idle」或「刚被 busy 拦过一次」才报告，
          * 正常生成/提交期间 active 存在，不会误报。
+         *
+         * @param {{forAutoRelease?: boolean}} options
+         *   forAutoRelease=true 时忽略 flagged 判据。flagged 只代表"有人被 busy
+         *   拦过、该给个释放按钮"，不代表真的超时；如果拿它去自动复位，
+         *   用户连点两次就能把正在跑的融合锁抢掉。
          */
-        stuck() {
+        stuck({ forAutoRelease = false } = {}) {
             const now = Date.now();
             const stale = stage !== "idle" && !active && now - stageSince >= STUCK_MS;
+            // 手动操作分三档：收尾 20 秒 / 长跑 5 分钟 / 普通 45 秒
+            const manualLimit =
+                settleSince > 0
+                    ? SETTLE_MS
+                    : manualLongRunning
+                      ? LONG_RUNNING_MS
+                      : STUCK_MS;
+            const manualAnchor = settleSince > 0 ? settleSince : manualSince;
             const manualStale =
                 manualBusy &&
                 !active &&
-                manualSince > 0 &&
-                now - manualSince >= STUCK_MS;
+                manualAnchor > 0 &&
+                now - manualAnchor >= manualLimit;
             const flagged =
+                !forAutoRelease &&
                 busyNoticeAt > 0 &&
                 (stage !== "idle" || manualBusy) &&
                 now - busyNoticeAt < 5 * 60 * 1000;
@@ -1081,7 +1107,7 @@ export function createAutomationService({
             const since = flagged
                 ? busyNoticeAt
                 : manualStale
-                  ? manualSince
+                  ? manualAnchor
                   : stageSince;
             return {
                 stage: stage === "idle" ? "manual" : stage,
@@ -1095,6 +1121,8 @@ export function createAutomationService({
             controller = null;
             active = null;
             manualBusy = false;
+            manualLongRunning = false;
+            settleSince = 0;
             busyNoticeAt = 0;
             manualSince = 0;
             changeStage("idle");
@@ -1156,10 +1184,16 @@ export function createAutomationService({
         },
         async manual(
             action,
-            { invalidate = false, recovery = false, settingsOnly = false } = {},
+            {
+                invalidate = false,
+                recovery = false,
+                settingsOnly = false,
+                longRunning = false,
+            } = {},
         ) {
             if (this.committing || manualBusy) {
-                const deadlock = this.stuck();
+                // 只看真实超时，不看 flagged —— 否则连点两次就能抢走正在跑的锁
+                const deadlock = this.stuck({ forAutoRelease: true });
                 if (!active && deadlock) {
                     // 自己这页残留的状态：直接复位，不让一句"请稍后重试"把人卡死
                     manualBusy = false;
@@ -1191,6 +1225,13 @@ export function createAutomationService({
             if (!target) throw automationError("chat-changed");
             manualBusy = true;
             manualSince = Date.now();
+            manualLongRunning = longRunning;
+            settleSince = 0;
+            // 交给 action：出结果、只剩收尾动作时调一下，
+            // 锁的判定阈值从"长跑 5 分钟"切到"收尾 20 秒"。
+            const markSettling = () => {
+                if (settleSince === 0) settleSince = Date.now();
+            };
             try {
                 cancel();
                 if (active) await active;
@@ -1233,7 +1274,7 @@ export function createAutomationService({
                         throw automationError("recovery-required");
                     }
                     const previousJournal = config.journal;
-                    const result = await action(target);
+                    const result = await action(target, { markSettling });
                     host.assertCurrent(target);
                     if (
                         invalidate &&
@@ -1250,7 +1291,19 @@ export function createAutomationService({
             } finally {
                 manualBusy = false;
                 manualSince = 0;
+                manualLongRunning = false;
+                settleSince = 0;
+                // 这次手动操作正常收尾，说明"卡着的东西"已经不在了，
+                // 之前被 busy 拦出来的提示时间戳要一起清掉，否则会在体检区挂 5 分钟
+                busyNoticeAt = 0;
                 notify();
+                // 收尾回调在 finally 里，它抛错会顶掉本次操作的真实结果，
+                // 必须自己吃掉：刷新界面失败不该改变"这次操作成功/失败"的结论
+                try {
+                    onManualSettled();
+                } catch (error) {
+                    console.error("【Memoir】手动操作收尾回调失败：", error);
+                }
             }
         },
     };

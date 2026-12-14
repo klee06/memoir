@@ -2,6 +2,7 @@ import { getChatRange, getCurrentChatKey } from "../core/context.js";
 import { buildPromptBundle } from "../prompts/prompt-registry.js";
 import { getSettings } from "../state/settings-store.js";
 import { runSummaryProvider } from "./provider-router.js";
+import { isEmptyOutputError } from "./retry-policy.js";
 import { hashMessageRange } from "./segment-hash-service.js";
 
 const RECOVERY_MIN_RESPONSE_LENGTH = 600;
@@ -246,10 +247,7 @@ function hasUsableSummary(response) {
 }
 
 function shouldRetrySummaryFailure(error) {
-    const text = String(error?.message || error || "").toLowerCase();
-    return /empty|content[_ -]?filter|filtered|moderation|safety|policy|blocked|refus/.test(
-        text,
-    );
+    return isEmptyOutputError(error);
 }
 
 function buildLocalFallbackResponse({

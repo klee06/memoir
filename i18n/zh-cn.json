@@ -424,6 +424,8 @@
   "automation.reason.result-needs-review": "结果含兜底、警告或已识别错误，未自动采用或隐藏。",
   "automation.reason.generation-failed": "自动操作失败，已暂停；原文与已有总结保留，请核对后恢复。",
   "automation.reason.timeout": "总结接口长时间没有响应（可能是 API 断流或被拒绝），本轮已停止。",
+  "automation.reason.relay-no-csrf": "取不到酒馆的请求凭证，这次请求没有发出去。刷新页面再试；如果一直这样，说明酒馆这个版本的接口变了。",
+  "automation.reason.empty-response": "接口返回了空内容，没有可用的正文。",
   "automation.lastError": "上次自动总结失败",
   "automation.reason.cancelled": "任务已取消，未继续自动处理。",
   "automation.reason.chat-changed": "聊天已切换，旧任务不能写入当前聊天。",

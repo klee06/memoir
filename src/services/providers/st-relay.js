@@ -12,12 +12,51 @@
 const RELAY_GENERATE = "/api/backends/chat-completions/generate";
 const RELAY_STATUS = "/api/backends/chat-completions/status";
 
+/**
+ * 取酒馆的请求头（含 CSRF 令牌）。
+ *
+ * 以前这里从 extensions.js 解构 getRequestHeaders —— 那个模块从来没导出过它，
+ * 解构出来永远是 undefined，于是请求静默地少了 X-CSRF-Token，
+ * 被酒馆的 csrfSync 全数拒成 403。
+ *
+ * 现在按酒馆给扩展的公开接口取，两条独立路径：
+ *   1. getContext().getRequestHeaders()  ← st-context.js 提供给扩展的上下文
+ *   2. /script.js 的 getRequestHeaders   ← 换版本后的备用入口
+ * 两条都不通就明确报错，不再发一个注定被拒的请求。
+ * 注意：绝不能自己去 fetch /csrf-token —— 那会覆盖 session 里的令牌，
+ * 把酒馆自己和其它标签页一起搞成 403。
+ */
+async function contextRequestHeaders() {
+    // 动态导入：无头测试环境没有这两个模块，静态导入会直接炸
+    try {
+        const mod = await import("/scripts/extensions.js");
+        const ctx = typeof mod.getContext === "function" ? mod.getContext() : null;
+        if (ctx && typeof ctx.getRequestHeaders === "function") {
+            const headers = ctx.getRequestHeaders();
+            if (headers && typeof headers === "object") return headers;
+        }
+    } catch {
+        // 走备用入口
+    }
+    try {
+        const mod = await import("/script.js");
+        if (typeof mod.getRequestHeaders === "function") {
+            const headers = mod.getRequestHeaders();
+            if (headers && typeof headers === "object") return headers;
+        }
+    } catch {
+        // 两条都不通
+    }
+    return null;
+}
+
 async function requestHeaders() {
-    // 动态导入：无头测试环境没有 /scripts/extensions.js，静态导入会直接炸
-    const { getRequestHeaders } = await import("/scripts/extensions.js");
-    return typeof getRequestHeaders === "function"
-        ? getRequestHeaders()
-        : { "Content-Type": "application/json" };
+    const headers = await contextRequestHeaders();
+    if (headers) return headers;
+    throw Object.assign(
+        new Error("取不到酒馆的请求凭证（CSRF 令牌），这次请求没有发出去"),
+        { code: "relay-no-csrf" },
+    );
 }
 
 async function postJson(path, payload, { signal } = {}) {
