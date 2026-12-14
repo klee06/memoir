@@ -452,5 +452,6 @@
   "settings.apiStProxyNone": "不导入",
   "settings.apiStProxyHint": "选中后会自动回填地址、密钥和名称，不用再手打。",
   "settings.apiProfileSaveUpdate": "更新当前配置",
-  "toast.apiProfileImported": "已导入配置「{name}」"
+  "toast.apiProfileImported": "已导入配置「{name}」",
+  "automation.nextChanged": "有楼层内容变动，先去总结区处理"
 }

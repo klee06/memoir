@@ -28,54 +28,72 @@ function reasonText(code) {
 function renderNextLine(config, messages, ranges) {
     const el = byId("next");
     if (!el) return;
-    const settings = getSettings();
-    const manual = config.mode === "manual";
-    const size = manual
-        ? Number(settings.defaultRangeSize) || 20
-        : Number(config.batchSize);
-    const predicted = predictNextRange(messages, ranges, {
-        batchSize: size,
-        keepRecent: manual ? 1 : Number(config.keepRecent),
-        skipZeroFloor: !!config.skipZeroFloor,
-    });
-    const label = manual
-        ? t("automation.nextManual")
-        : t("automation.nextLabel");
-    const range = `<span class="cc-dash-range">${predicted.startFloor}–${predicted.endFloor}</span>`;
+    try {
+        const settings = getSettings();
+        const manual = config.mode === "manual";
 
-    // 半自动是手填区间，不需要"还差几楼"，只给一个按默认大小的预估
-    if (
-        manual &&
-        (predicted.state === "ready" || predicted.state === "waiting")
-    ) {
-        el.innerHTML = `${label} ${range} <span class="cc-dash-note">${t("automation.nextManualNote", {
-            size,
-        })}</span>`;
-        return;
-    }
+        // 和 selectAutomaticRange 保持同一套前置判断：有楼层被改动时会拦下来，
+        // 这里如果还显示"可以开始"，就成了"有毛病也显示没问题"
+        if (!manual) {
+            const blocked = (ranges || []).find(
+                (range) => range?.changed || !range?.sourceHash,
+            );
+            if (blocked) {
+                el.innerHTML = `<span class="cc-dash-note is-warn">${t("automation.nextChanged")}</span>`;
+                return;
+            }
+        }
 
-    switch (predicted.state) {
-        case "ready":
-            el.innerHTML = `${label} ${range} <span class="cc-dash-note">${t("automation.nextReady")}</span>`;
-            return;
-        case "waiting":
-            el.innerHTML = `${label} ${range} <span class="cc-dash-note is-warn">${t("automation.nextMissing", {
-                count: predicted.missing,
+        const size = manual
+            ? Number(settings.defaultRangeSize) || 20
+            : Number(config.batchSize);
+        const predicted = predictNextRange(messages, ranges, {
+            batchSize: size,
+            keepRecent: manual ? 1 : Number(config.keepRecent),
+            skipZeroFloor: !!config.skipZeroFloor,
+        });
+        const label = manual
+            ? t("automation.nextManual")
+            : t("automation.nextLabel");
+        const range = `<span class="cc-dash-range">${predicted.startFloor}–${predicted.endFloor}</span>`;
+
+        // 半自动是手填区间，不需要"还差几楼"，只给一个按默认大小的预估
+        if (
+            manual &&
+            (predicted.state === "ready" || predicted.state === "waiting")
+        ) {
+            el.innerHTML = `${label} ${range} <span class="cc-dash-note">${t("automation.nextManualNote", {
+                size,
             })}</span>`;
             return;
-        case "gap":
-            el.innerHTML = `${label} ${range} <span class="cc-dash-note is-warn">${t("automation.nextGap", {
-                floor: predicted.gapAt,
-            })}</span>`;
-            return;
-        case "complete":
-            el.textContent = t("automation.nextComplete");
-            return;
-        case "empty":
-            el.textContent = t("automation.nextEmpty");
-            return;
-        default:
-            el.textContent = t("automation.nextInvalid");
+        }
+
+        switch (predicted.state) {
+            case "ready":
+                el.innerHTML = `${label} ${range} <span class="cc-dash-note">${t("automation.nextReady")}</span>`;
+                return;
+            case "waiting":
+                el.innerHTML = `${label} ${range} <span class="cc-dash-note is-warn">${t("automation.nextMissing", {
+                    count: predicted.missing,
+                })}</span>`;
+                return;
+            case "gap":
+                el.innerHTML = `${label} ${range} <span class="cc-dash-note is-warn">${t("automation.nextGap", {
+                    floor: predicted.gapAt,
+                })}</span>`;
+                return;
+            case "complete":
+                el.textContent = t("automation.nextComplete");
+                return;
+            case "empty":
+                el.textContent = t("automation.nextEmpty");
+                return;
+            default:
+                el.textContent = t("automation.nextInvalid");
+        }
+    } catch {
+        // 预测只是锦上添花，绝不能因为算不出来就让整块面板停更
+        el.textContent = t("automation.nextInvalid");
     }
 }
 

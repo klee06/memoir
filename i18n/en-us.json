@@ -452,5 +452,6 @@
   "settings.apiStProxyNone": "Do not import",
   "settings.apiStProxyHint": "Fills URL, key and name automatically.",
   "settings.apiProfileSaveUpdate": "Update current profile",
-  "toast.apiProfileImported": "Imported profile \"{name}\""
+  "toast.apiProfileImported": "Imported profile \"{name}\"",
+  "automation.nextChanged": "Some floors changed, fix them in Summary first"
 }

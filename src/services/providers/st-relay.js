@@ -53,8 +53,9 @@ export async function relayChatCompletion({ apiBase, apiKey, model, messages, ma
         temperature,
         stream: false,
         ...(maxTokens > 0 ? { max_tokens: maxTokens } : {}),
-        // 酒馆对 custom 源不读 body 里的 key，只能塞进额外请求头
-        ...(apiKey ? { custom_include_headers: `Authorization: Bearer ${apiKey}` } : {}),
+        // 酒馆对 custom 源不读 body 里的 key，只能塞进额外请求头。
+        // 这个字段是 YAML，值加引号，避免 key 里出现冒号、井号时被解析坏
+        ...(apiKey ? { custom_include_headers: `Authorization: "Bearer ${apiKey}"` } : {}),
     };
 
     const { response, text, data } = await postJson(RELAY_GENERATE, payload, { signal });
@@ -88,7 +89,7 @@ export async function relayModelList({ apiBase, apiKey }, { signal } = {}) {
     const payload = {
         chat_completion_source: "custom",
         custom_url: apiBase,
-        ...(apiKey ? { custom_include_headers: `Authorization: Bearer ${apiKey}` } : {}),
+        ...(apiKey ? { custom_include_headers: `Authorization: "Bearer ${apiKey}"` } : {}),
     };
     const { response, text, data } = await postJson(RELAY_STATUS, payload, { signal });
     if (!response.ok) {
