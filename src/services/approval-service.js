@@ -6,7 +6,7 @@ import {
     updateDraftStatus,
 } from "../state/chat-segment-store.js";
 import { getChatRange, getCurrentChatKey } from "../core/context.js";
-import { hashMessageRange } from "./segment-hash-service.js";
+import { hashMessageRange, resolveHashVersion } from "./segment-hash-service.js";
 
 export function getCurrentDraft() {
     return getLatestActiveDraft();
@@ -25,7 +25,7 @@ export async function approveDraft(draftId = null) {
     const key = getCurrentChatKey();
     const messages = getChatRange(draft.range.startMes, draft.range.endMes);
     if (draft.chatKey !== key || messages.length !== draft.range.endMes - draft.range.startMes + 1 ||
-        await hashMessageRange(messages, draft.hashVersion || 1) !== draft.sourceHash || getCurrentChatKey() !== key) {
+        await hashMessageRange(messages, resolveHashVersion(draft)) !== draft.sourceHash || getCurrentChatKey() !== key) {
         throw new Error("source-changed");
     }
 

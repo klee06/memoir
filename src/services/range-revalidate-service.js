@@ -17,7 +17,7 @@
 
 import { getChatRange, getCurrentChatKey } from "../core/context.js";
 import { listApprovedRanges } from "../state/chat-segment-store.js";
-import { hashMessageRange } from "./segment-hash-service.js";
+import { hashMessageRange, resolveHashVersion } from "./segment-hash-service.js";
 import { saveMetadataDebounced } from "/scripts/extensions.js";
 
 function expectedLength(range) {
@@ -67,7 +67,7 @@ export async function revalidateChangedRanges() {
             }
 
             // 与 syncSegmentStaleState 保持完全一致的算法与版本号
-            const version = range.hashVersion || 1;
+            const version = resolveHashVersion(range);
             const currentHash = await hashMessageRange(messages, version);
 
             // 等待期间用户切了聊天，立刻停手，避免把 A 的指纹写到 B 上

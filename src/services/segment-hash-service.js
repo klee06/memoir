@@ -12,6 +12,24 @@ export async function sha256(input) {
     return sha256Fallback(bytes);
 }
 
+/**
+ * 一条已确认区间 / 草稿当初是用哪一版指纹算的。
+ *
+ * v2（正文里多一个 swipe_id）和 hashVersion 字段是同一次提交加的（b2cfef6），
+ * 所以「有 2 才是 v2，其余一律按 v1」是安全的：没写字段的年代只会是 v1 数据。
+ * 各处原先散着写 `hashVersion || 1`，语义一样但默认值容易走样——比如越界分支
+ * 忘了传版本、读侧默认 v1 而写侧默认 v2，两边一错位就变成永久「内容已变化」。
+ */
+export function resolveHashVersion(record) {
+    return record?.hashVersion === 2 ? 2 : 1;
+}
+
+/** 版本字段是不是我们认得的（缺失算认得，按 v2 处理） */
+export function isKnownHashVersion(record) {
+    const version = record?.hashVersion;
+    return version === undefined || version === null || version === 1 || version === 2;
+}
+
 export async function hashMessageRange(messages, version = 2) {
     const payload = (messages || []).map((message) => ({
         is_user: !!message.is_user,

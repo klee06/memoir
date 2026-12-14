@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { selectAutomaticRange } from "../src/services/automation-policy.js";
+import { OUT_OF_RANGE_GRACE_MS, selectAutomaticRange } from "../src/services/automation-policy.js";
 const messages = n => Array.from({ length: n }, () => ({ mes: "source" }));
 const config = { batchSize: 20, keepRecent: 10 };
 const approved = [{ startMes: 0, endMes: 19, sourceHash: "verified" }];
@@ -20,4 +20,37 @@ test("gaps, stale ranges, invalid config fail closed and hidden source is allowe
     const chat = messages(30); chat[2].is_system = true;
     assert.deepEqual(selectAutomaticRange(chat, [], config).range, { startMes: 0, endMes: 19, startFloor: 0, endFloor: 19 });
     assert.equal(selectAutomaticRange(chat, [], { ...config, keepRecent: 0 }).reason, "invalid-config");
+});
+test("ranges beyond the loaded chat wait for the reload window instead of reporting a change", () => {
+    // 刷新页面时 context.chat 只加载了几层：区间暂时越界，应当等，而不是判「内容变了」
+    const partial = messages(5);
+    assert.deepEqual(
+        selectAutomaticRange(partial, approved, config, undefined, { outOfRangeWaitedMs: 0 }),
+        { reason: "waiting", outOfRange: true },
+    );
+    assert.equal(
+        selectAutomaticRange(partial, approved, config, undefined, { outOfRangeWaitedMs: OUT_OF_RANGE_GRACE_MS - 1 }).reason,
+        "waiting",
+    );
+    // 超窗还越界：这才是真的对不上（比如手改了 jsonl 删楼层）
+    assert.equal(
+        selectAutomaticRange(partial, approved, config, undefined, { outOfRangeWaitedMs: OUT_OF_RANGE_GRACE_MS }).reason,
+        "source-changed",
+    );
+    // 装载回来了立刻恢复正常，不再等待
+    assert.deepEqual(
+        selectAutomaticRange(messages(50), approved, config, undefined, { outOfRangeWaitedMs: OUT_OF_RANGE_GRACE_MS }).reason,
+        undefined,
+    );
+});
+test("broken range fields still fail closed without waiting", () => {
+    // 起止颠倒这种字段错误等多久都不会好，必须立刻拦住
+    assert.equal(
+        selectAutomaticRange(messages(50), [{ ...approved[0], startMes: 30, endMes: 5 }], config).reason,
+        "source-changed",
+    );
+    assert.equal(
+        selectAutomaticRange(messages(50), [{ ...approved[0], startMes: -3 }], config).reason,
+        "source-changed",
+    );
 });

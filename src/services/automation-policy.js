@@ -1,4 +1,18 @@
-export function selectAutomaticRange(messages, ranges, config, ignoreSymbol) {
+/**
+ * 越界容忍窗口：刷新页面、切主题、改一条正则，酒馆都会重载聊天，
+ * 重载中 context.chat 可能只有几层甚至 0 层。这时候已确认区间「落在聊天之外」
+ * 是加载没完成，不是内容变了——等它装完就好。
+ * 超过这个时长还越界，才认为数据真的对不上（比如手动改了 jsonl 删楼层）。
+ */
+export const OUT_OF_RANGE_GRACE_MS = 5000;
+
+export function selectAutomaticRange(
+    messages,
+    ranges,
+    config,
+    ignoreSymbol,
+    options = {},
+) {
     if (ranges.some((r) => r.changed || !r.sourceHash))
         return { reason: "source-changed" };
     const { batchSize: size, keepRecent: keep } = config;
@@ -11,18 +25,32 @@ export function selectAutomaticRange(messages, ranges, config, ignoreSymbol) {
         return { reason: "invalid-config" };
     }
     const coverage = new Array(messages.length).fill(false);
+    let outOfRange = false;
 
     for (const range of ranges) {
+        // 区间字段本身是坏的（不是数字、起点为负、起止颠倒），这种等多久都不会好
         if (
             !Number.isInteger(range.startMes) ||
             !Number.isInteger(range.endMes) ||
             range.startMes < 0 ||
-            range.endMes >= messages.length ||
             range.startMes > range.endMes
         ) {
             return { reason: "source-changed" };
         }
+        // 只是「暂时」越界：先记下来，等整轮扫完再决定是等还是报错
+        if (range.endMes >= messages.length) {
+            outOfRange = true;
+            continue;
+        }
         coverage.fill(true, range.startMes, range.endMes + 1);
+    }
+
+    if (outOfRange) {
+        const waited = Number(options.outOfRangeWaitedMs) || 0;
+        if (waited < OUT_OF_RANGE_GRACE_MS) {
+            return { reason: "waiting", outOfRange: true };
+        }
+        return { reason: "source-changed", outOfRange: true };
     }
 
     // 🚨 小熊猫：绝对暴力屏蔽第 0 楼！

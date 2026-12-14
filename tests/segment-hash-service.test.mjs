@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { hashMessageRange } from "../src/services/segment-hash-service.js";
+import {
+    hashMessageRange,
+    isKnownHashVersion,
+    resolveHashVersion,
+} from "../src/services/segment-hash-service.js";
 
 test("v2 separates source changes from visibility; legacy hashes remain verifiable", async () => {
     const source = [{ name: "A", mes: "text", is_system: false }];
@@ -12,4 +16,17 @@ test("v2 separates source changes from visibility; legacy hashes remain verifiab
     assert.equal(await hashMessageRange(source, 1), await hashMessageRange(hidden, 1));
     assert.notEqual(await hashMessageRange(source), await hashMessageRange([{ ...source[0], mes: "edited" }]));
     assert.notEqual(await hashMessageRange(source), await hashMessageRange([{ ...source[0], swipe_id: 1 }]));
+});
+
+test("missing hashVersion reads as v1 and unknown versions are not verifiable", () => {
+    // 老数据没有版本字段：那时只有 v1 算法，按 v1 读回去才对得上
+    assert.equal(resolveHashVersion({}), 1);
+    assert.equal(resolveHashVersion({ hashVersion: undefined }), 1);
+    assert.equal(resolveHashVersion({ hashVersion: 1 }), 1);
+    assert.equal(resolveHashVersion({ hashVersion: 2 }), 2);
+    // 认不出来的版本号（手改过 json / 未来版本）算不出可信指纹，交给上层跳过
+    assert.equal(isKnownHashVersion({}), true);
+    assert.equal(isKnownHashVersion({ hashVersion: 2 }), true);
+    assert.equal(isKnownHashVersion({ hashVersion: 3 }), false);
+    assert.equal(isKnownHashVersion({ hashVersion: "2" }), false);
 });

@@ -15,7 +15,7 @@ import {
     isAutomaticResultUsable,
     selectAutomaticRange,
 } from "./automation-policy.js";
-import { hashMessageRange } from "./segment-hash-service.js";
+import { hashMessageRange, isKnownHashVersion, resolveHashVersion } from "./segment-hash-service.js";
 import { markApprovedRangeChanged } from "../state/chat-segment-store.js";
 import { detectLegacyFloors, isRangeOrdered } from "./health-check-service.js";
 import { contentRanges, isKnownDocState, markResumePoint } from "./state-snapshot-service.js";
@@ -102,9 +102,11 @@ async function verifyApprovedSources(store, messages) {
         if (
             source.length !== range.endMes - range.startMes + 1 ||
             range.changed ||
-            ![undefined, 1, 2].includes(range.hashVersion) ||
-            (await hashMessageRange(source, range.hashVersion || 1)) !==
-                range.sourceHash
+            // 版本字段认不出来就跳过这一条：算不出可信的指纹，判死只会变成纯噪音，
+            // 真正缺指纹的区间由体检那条「没有源指纹」负责提示。
+            (isKnownHashVersion(range) &&
+                (await hashMessageRange(source, resolveHashVersion(range))) !==
+                    range.sourceHash)
         ) {
             // 抛错之前先把"是哪一条变了"写回 store：
             // 楼层统计的「有变动」格、体检的提示和「重新校验」按钮都读这个标记，
@@ -279,7 +281,7 @@ export function createAutomationActions({
         if (
             draft.chatKey !== target.key ||
             messages.length !== draft.range.endMes - draft.range.startMes + 1 ||
-            (await hashMessageRange(messages, draft.hashVersion || 1)) !==
+            (await hashMessageRange(messages, resolveHashVersion(draft))) !==
                 draft.sourceHash
         )
             throw automationError("source-changed");
@@ -308,6 +310,7 @@ export function createAutomationActions({
                 endMes >= messages.length - config.keepRecent ||
                 (await hashMessageRange(
                     messages.slice(startMes, endMes + 1),
+                    resolveHashVersion(journal),
                 )) !== journal.sourceHash
             ) {
                 throw automationError("source-changed");
@@ -720,7 +723,7 @@ export function createAutomationActions({
         if (
             draft.chatKey !== target.key ||
             messages.length !== draft.range.endMes - draft.range.startMes + 1 ||
-            (await hashMessageRange(messages, draft.hashVersion || 1)) !==
+            (await hashMessageRange(messages, resolveHashVersion(draft))) !==
                 draft.sourceHash
         ) {
             throw automationError("source-changed");
@@ -809,6 +812,21 @@ export function createAutomationService({
     let settleSince = 0;
     let lastTrigger = "";
     let generationTimedOut = false;
+    // 「已确认区间暂时落在聊天长度之外」从什么时候开始算。
+    // 刷新页面、切主题、改一条正则都会让酒馆重载聊天，重载中是拿不到完整楼层的；
+    // 这里记下第一次撞见越界的时刻，交给 selectAutomaticRange 判断该等还是该报错。
+    let outOfRangeSince = 0;
+
+    /** 把「已经越界等了多久」递给策略层；第一次调用即开始计时 */
+    function outOfRangeOptions() {
+        const now = Date.now();
+        if (!outOfRangeSince) outOfRangeSince = now;
+        return { outOfRangeWaitedMs: now - outOfRangeSince };
+    }
+
+    function clearOutOfRangeWait() {
+        outOfRangeSince = 0;
+    }
 
     function changeStage(value) {
         stage = value;
@@ -934,7 +952,9 @@ export function createAutomationService({
                     store.approvedRanges || [],
                     config,
                     ignoreSymbol,
+                    outOfRangeOptions(),
                 );
+                if (!selected.outOfRange) clearOutOfRangeWait();
                 if (!selected.range) {
                     if (selected.reason !== "waiting")
                         throw automationError(selected.reason);
@@ -1191,7 +1211,9 @@ export function createAutomationService({
                     getStore().approvedRanges || [],
                     config,
                     ignoreSymbol,
+                    outOfRangeOptions(),
                 );
+                if (!selected.outOfRange) clearOutOfRangeWait();
 
                 // 如果状态不是 waiting，立刻开跑
                 if (selected.reason !== "waiting") {
@@ -1202,6 +1224,8 @@ export function createAutomationService({
         chatChanged() {
             cancel();
             lastTrigger = "";
+            // 换聊天等于换一套楼层，上一页的越界计时不能带过来
+            clearOutOfRangeWait();
             notify();
         },
         dispose() {

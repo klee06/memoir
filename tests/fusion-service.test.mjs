@@ -27,6 +27,8 @@ const DEFAULT_SETTINGS={fusionSystemPrompt:'fixture',fusionUserTemplate:'{{selec
 const getCurrentChatKey=()=>f.key;
 const getChatRange=(a,b)=>f.messages.slice(a,b+1);
 const hashMessageRange=(...args)=>f.hash(...args);
+const isKnownHashVersion=r=>{const v=r?.hashVersion;return v===undefined||v===null||v===1||v===2};
+const resolveHashVersion=r=>r?.hashVersion===2?2:1;
 const getCumulativeSummary=()=>f.text;
 const listApprovedRanges=()=>f.ranges;
 const saveCumulativeSummary=t=>{f.text=t;f.writes++};

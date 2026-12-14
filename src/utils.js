@@ -92,21 +92,55 @@ function toastPalette(type) {
 }
 
 /**
- * 提示条进场脉冲：铺一层纯色，只动画它的 opacity，0.8 秒淡到透明后自删。
+ * 爪印水印：颜色和左侧条同源，保证永远不会出现「绿条配蓝爪」。
  *
- * 用真实元素而不是伪元素，是为了颜色走内联（不依赖 CSS 变量在 keyframes 里取值）；
- * 只动 opacity 是为了走合成器，不触发父级 backdrop-filter 重新模糊。
- * 动画一结束就把节点移除，合成层不留在页面上；开了「减少动态效果」时没有
- * animationend 事件，靠定时器兜底清掉。
+ * 它是一个独立的 flex 格子（42px），不压在文字上：
+ * 试过让文字盖在爪印上面（z-index 分层），短句右端正好顶到爪印，
+ * 「已总结完成」的最后一两个字会被色块糊住，读起来发脏。
+ * 宁可卡片宽一点，也不让字和图案打架。
+ * 卡片是 fit-content，短句时卡片自然变宽；长句到 max-width 才换行，图案始终在右端。
  */
-function mountToastWash(toast, accent, dark) {
-    if (!toast || !accent) return;
-    const wash = document.createElement("span");
-    wash.className = `memoir-toast-wash ${dark ? "cc-wash-strong" : "cc-wash-soft"}`;
-    wash.style.background = accent;
-    wash.addEventListener("animationend", () => wash.remove(), { once: true });
-    toast.insertBefore(wash, toast.firstChild);
-    setTimeout(() => wash.remove(), 1400);
+function pawMarkup(accent) {
+    return `<svg viewBox="0 0 48 48" aria-hidden="true" style="flex:0 0 42px;align-self:center;width:42px;height:42px;display:block;pointer-events:none"><path d="M24 45 C15.5 45 8 38.6 8 31.2 C8 25.6 11.6 22.2 16.2 22.2 C18.8 22.2 21.4 23.4 24 25.6 C26.6 23.4 29.2 22.2 31.8 22.2 C36.4 22.2 40 25.6 40 31.2 C40 38.6 32.5 45 24 45 Z" fill="${accent}" opacity=".95"></path><circle cx="7.6" cy="17.2" r="4.1" fill="${accent}" opacity=".88"></circle><circle cx="17.6" cy="10.2" r="4.7" fill="${accent}" opacity=".88"></circle><circle cx="30.4" cy="10.2" r="4.7" fill="${accent}" opacity=".88"></circle><circle cx="40.4" cy="17.2" r="4.1" fill="${accent}" opacity=".88"></circle></svg>`;
+}
+
+/**
+ * 提示条外壳：两种提示（一句话的 notify、带标题的 notifyDetail）共用这一套。
+ *
+ * 底色用实色而不是毛玻璃：毛玻璃在任何背景上都会被拉成同一个灰调，
+ * 深色主题里跟正文分不开。实色的任务是把卡片从背景里抬起来，深浅两边
+ * 靠同一个方向——深色底上比背景亮，浅色底上比背景暗。
+ * pointer-events 和各处交互留给调用方自己加，这里只管长相。
+ */
+function toastShellStyle({ dark, isMobile }) {
+    const fontSize = isMobile ? 12 : 13;
+    const padding = isMobile ? "11px 15px" : "12px 17px";
+    const radius = isMobile ? 10 : 12;
+    const maxWidth = isMobile ? "calc(100vw - 28px)" : "380px";
+    const top = isMobile ? 10 : 18;
+    return `
+        position: fixed;
+        top: calc(env(safe-area-inset-top, 0px) + ${top}px);
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 2147483647 !important;
+        display: flex;
+        align-items: stretch;
+        gap: 9px;
+        background: ${dark ? "rgba(39, 50, 64, 0.97)" : "rgba(226, 235, 246, 0.98)"};
+        color: ${dark ? "#eef2f7" : "#1f2937"};
+        padding: ${padding};
+        border-radius: ${radius}px;
+        border: 1px solid ${dark ? "rgba(255, 255, 255, 0.12)" : "rgba(20, 40, 70, 0.12)"};
+        box-shadow: ${dark ? "0 12px 30px rgba(0, 0, 0, 0.46)" : "0 10px 22px rgba(30, 45, 70, 0.16)"};
+        font-family: inherit;
+        font-size: ${fontSize}px;
+        line-height: 1.5;
+        text-align: left;
+        max-width: ${maxWidth};
+        overflow: hidden;
+        transition: opacity 0.4s;
+    `;
 }
 
 /**
@@ -195,41 +229,10 @@ export function notify(type, message) {
     // 手机端单独一套尺寸：15px 在窄屏上太大，内边距也会把短句撑成胖块
     const isMobile =
         globalThis.matchMedia?.("(max-width: 720px)")?.matches ?? false;
-    const fontSize = isMobile ? 12 : 13;
-    const padding = isMobile ? "9px 13px" : "10px 16px";
-    const radius = isMobile ? 10 : 12;
-    const maxWidth = isMobile ? "calc(100vw - 28px)" : "380px";
-    const top = isMobile ? 10 : 18;
 
-    toast.style.cssText = `
-        position: fixed;
-        top: calc(env(safe-area-inset-top, 0px) + ${top}px);
-        left: 50%;
-        transform: translateX(-50%);
-        z-index: 2147483647 !important;
-        display: flex;
-        align-items: stretch;
-        gap: 8px;
-        background: ${dark ? "rgba(24, 26, 32, 0.94)" : "rgba(255, 255, 255, 0.97)"};
-        color: ${dark ? "#f2f4f8" : "#1f2328"};
-        padding: ${padding};
-        border-radius: ${radius}px;
-        border: 1px solid ${dark ? "rgba(255, 255, 255, 0.08)" : "rgba(0, 0, 0, 0.08)"};
-        box-shadow: ${dark ? "0 8px 24px rgba(0, 0, 0, 0.32)" : "0 8px 24px rgba(0, 0, 0, 0.12)"};
-        backdrop-filter: blur(8px);
-        -webkit-backdrop-filter: blur(8px);
-        font-family: inherit;
-        font-size: ${fontSize}px;
-        line-height: 1.5;
-        text-align: left;
-        max-width: ${maxWidth};
-        pointer-events: none;
-        overflow: hidden;
-        transition: opacity 0.4s;
-    `;
-    // 左侧色条代替整块底色，长文案也不会糊成一片
-    toast.innerHTML = `<span style="position:relative;z-index:1;flex:0 0 3px;border-radius:2px;background:${accent}"></span><span style="position:relative;z-index:1;flex:1;min-width:0">${message}</span>`;
-    mountToastWash(toast, accent, dark);
+    toast.style.cssText = `${toastShellStyle({ dark, isMobile })} pointer-events: none;`;
+    // 左侧色条代替整块底色，长文案也不会糊成一片；爪印单独占一格，永远在文字右边
+    toast.innerHTML = `<span style="position:relative;z-index:2;flex:0 0 4.5px;border-radius:2.5px;background:${accent}"></span><span style="position:relative;z-index:2;flex:1;min-width:0">${message}</span>${pawMarkup(accent)}`;
 
     // 挂载并强行置顶
     const dialog = document.getElementById("cc-overlay");
@@ -282,45 +285,14 @@ export function notifyDetail({
 
     const isMobile =
         globalThis.matchMedia?.("(max-width: 720px)")?.matches ?? false;
-    const fontSize = isMobile ? 12 : 13;
-    const padding = isMobile ? "9px 13px" : "10px 16px";
-    const radius = isMobile ? 10 : 12;
-    const maxWidth = isMobile ? "calc(100vw - 28px)" : "380px";
-    const top = isMobile ? 10 : 18;
 
-    toast.style.cssText = `
-        position: fixed;
-        top: calc(env(safe-area-inset-top, 0px) + ${top}px);
-        left: 50%;
-        transform: translateX(-50%);
-        z-index: 2147483647 !important;
-        display: flex;
-        align-items: stretch;
-        gap: 8px;
-        background: ${dark ? "rgba(24, 26, 32, 0.94)" : "rgba(255, 255, 255, 0.97)"};
-        color: ${dark ? "#f2f4f8" : "#1f2328"};
-        padding: ${padding};
-        border-radius: ${radius}px;
-        border: 1px solid ${dark ? "rgba(255, 255, 255, 0.08)" : "rgba(0, 0, 0, 0.08)"};
-        box-shadow: ${dark ? "0 8px 24px rgba(0, 0, 0, 0.32)" : "0 8px 24px rgba(0, 0, 0, 0.12)"};
-        backdrop-filter: blur(8px);
-        -webkit-backdrop-filter: blur(8px);
-        font-family: inherit;
-        font-size: ${fontSize}px;
-        line-height: 1.5;
-        text-align: left;
-        max-width: ${maxWidth};
-        pointer-events: auto;
-        cursor: pointer;
-        overflow: hidden;
-        transition: opacity 0.4s;
-    `;
+    toast.style.cssText = `${toastShellStyle({ dark, isMobile })} pointer-events: auto; cursor: pointer;`;
 
     const bar = document.createElement("span");
-    bar.style.cssText = `position:relative;z-index:1;flex:0 0 3px;border-radius:2px;background:${accent}`;
+    bar.style.cssText = `position:relative;z-index:2;flex:0 0 4.5px;border-radius:2.5px;background:${accent}`;
 
     const content = document.createElement("span");
-    content.style.cssText = "position:relative;z-index:1;flex:1;min-width:0";
+    content.style.cssText = "position:relative;z-index:2;flex:1;min-width:0";
 
     const heading = document.createElement("strong");
     heading.dataset.toastTitle = "1";
@@ -336,9 +308,9 @@ export function notifyDetail({
 
     content.append(heading, body);
     toast.append(bar, content);
-    // 常驻条（timeout 0）不脉冲：它一直挂在屏幕上，没有「刚出现」这回事，
-    // 多发一层合成层只是白费电。
-    if (Number(timeout) > 0) mountToastWash(toast, accent, dark);
+    // 常驻条（timeout 0）不加爪印：它一直挂在屏幕上，爪印会长期占着一块，
+    // 滚动正文时那块始终亮着，反而比不加更吵。
+    if (Number(timeout) > 0) toast.insertAdjacentHTML("beforeend", pawMarkup(accent));
 
     // 面板开着时挂进 dialog，否则会被遮罩盖住
     const dialog = document.getElementById("cc-overlay");

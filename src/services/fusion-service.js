@@ -15,7 +15,7 @@ import { stripSummaryHeaderLines } from "../utils.js";
 import { DEFAULT_SETTINGS } from "../state/defaults.js";
 import { runSummaryProvider } from "./provider-router.js";
 import { isEmptyOutputError } from "./retry-policy.js";
-import { hashMessageRange } from "./segment-hash-service.js";
+import { hashMessageRange, isKnownHashVersion, resolveHashVersion } from "./segment-hash-service.js";
 
 const RECOVERY_MIN_RESPONSE_LENGTH = 800;
 
@@ -107,12 +107,12 @@ export async function runFusionCompression({
     for (const [index, range] of validRanges.entries()) {
         if (
             range.changed ||
-            ![undefined, 1, 2].includes(range.hashVersion) ||
+            !isKnownHashVersion(range) ||
             sourceSnapshots[index].length !==
                 range.endMes - range.startMes + 1 ||
             (await hashMessageRange(
                 sourceSnapshots[index],
-                range.hashVersion || 1,
+                resolveHashVersion(range),
             )) !== range.sourceHash
         ) {
             throw new Error("source-changed");

@@ -1087,15 +1087,6 @@ function injectStyles() {
 }
 
 const CSS = `
-/* 提示条进场脉冲：整条染上语义色，0.8 秒自行淡掉，只跑一次。
-   只动一个纯色层的 opacity（合成器处理），不碰 backdrop-filter 的模糊结果。
-   深浅两套起点浓度，因为同一个数值压在亮底和暗底上的观感完全不同。 */
-@keyframes memoir-toast-wash-strong{0%{opacity:.28}30%{opacity:.11}65%{opacity:.022}100%{opacity:0}}
-@keyframes memoir-toast-wash-soft{0%{opacity:.22}30%{opacity:.085}65%{opacity:.016}100%{opacity:0}}
-.memoir-toast-wash{position:absolute;inset:0;pointer-events:none;border-radius:inherit;z-index:0;animation-duration:.8s;animation-timing-function:cubic-bezier(.16,.84,.3,1);animation-iteration-count:1;animation-fill-mode:both}
-.memoir-toast-wash.cc-wash-strong{animation-name:memoir-toast-wash-strong}
-.memoir-toast-wash.cc-wash-soft{animation-name:memoir-toast-wash-soft}
-@media (prefers-reduced-motion:reduce){.memoir-toast-wash{animation:none!important;opacity:0!important}}
 /* 提醒条：和 notify()/notifySummaryStatus 同一套外观，只是常驻 */
 .cc-reminder-toast{padding-right:26px!important}
 .cc-reminder-toast .cc-reminder-view{display:block;width:100%;min-height:32px;margin-top:8px;padding:6px 12px;border:1px solid rgba(255,255,255,.18);border-radius:8px;background:rgba(255,255,255,.08);color:inherit;font:inherit;writing-mode:horizontal-tb;cursor:pointer}
