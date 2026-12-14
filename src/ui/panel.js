@@ -1302,6 +1302,8 @@ const CSS = `
 .cc-scan-impact{margin-top:10px;font-size:.8em;color:var(--cc-dim);font-weight:600}
 .cc-scan-impact.is-danger{color:#d9534f}
 .cc-scan-empty{margin-top:8px;font-size:.8em;color:var(--cc-dim)}
+.cc-scan-idle{display:flex;flex-direction:column;align-items:center;gap:10px;padding:14px 8px;text-align:center;line-height:1.6}
+.cc-scan-idle .cc-btn{min-width:120px;justify-content:center}
 .cc-rule-search{margin-top:10px}
 .cc-rule-list{margin-top:10px;display:flex;flex-direction:column;gap:6px}
 .cc-rule-row{display:flex;align-items:center;gap:8px;padding:6px 8px 6px 10px;border-radius:9px;border:1px solid color-mix(in srgb,var(--cc-border) 40%,transparent);background:color-mix(in srgb,var(--cc-field) 45%,transparent)}

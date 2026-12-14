@@ -699,7 +699,7 @@ function setScanButtonState(open) {
     }
 }
 
-/** 还没扫过就展开时的占位：明确告诉用户要按「一键扫描」 */
+/** 还没扫过就展开时的占位：把「一键扫描」直接摆在眼前，别让人找不到入口 */
 function renderScanIdle() {
     const box = el("cc-scan-result");
     if (!box) {
@@ -707,9 +707,20 @@ function renderScanIdle() {
     }
     box.textContent = "";
     box.hidden = false;
+
     const empty = document.createElement("div");
-    empty.className = "cc-scan-empty";
-    empty.textContent = t("workspace.scanIdle");
+    empty.className = "cc-scan-empty cc-scan-idle";
+
+    const text = document.createElement("div");
+    text.textContent = t("workspace.scanIdle");
+
+    const run = document.createElement("button");
+    run.type = "button";
+    run.className = "cc-btn cc-btn-sm cc-btn-accent";
+    run.textContent = t("workspace.scanRefresh");
+    run.addEventListener("click", () => runScan());
+
+    empty.append(text, run);
     box.appendChild(empty);
 }
 

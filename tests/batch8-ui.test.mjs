@@ -55,14 +55,41 @@ test("一键扫描是唯一入口，扫完自动展开", () => {
     );
 });
 
-test("没扫过就展开时给空态提示，不偷偷扫", () => {
+test("没扫过就展开时给空态提示，并把扫描按钮摆出来", () => {
     assert.ok(filterUi.includes("function renderScanIdle"), "缺空态渲染");
     assert.ok(
         filterUi.includes('box.dataset.scanned === "1"'),
         "要按 scanned 判断有没有结果",
     );
-    assert.ok(zh["workspace.scanIdle"].includes("一键扫描"), "中文文案要点名入口");
-    assert.ok(en["workspace.scanIdle"].includes("Scan once"), "英文文案要点名入口");
+    const idle = filterUi.slice(
+        filterUi.indexOf("function renderScanIdle"),
+        filterUi.indexOf("function toggleScanResult"),
+    );
+    assert.ok(
+        idle.includes('addEventListener("click", () => runScan())'),
+        "空态里必须能直接扫，不然用户找不到入口",
+    );
+    assert.ok(idle.includes("cc-btn"), "空态按钮要是个真按钮");
+    assert.ok(zh["workspace.scanIdle"].length > 0, "缺中文空态文案");
+    assert.ok(en["workspace.scanIdle"].length > 0, "缺英文空态文案");
+});
+
+test("说明文案里不出现裸尖括号，避免被当成 HTML 吃掉", () => {
+    // placeholder 是属性值，留着当格式样例是安全的
+    const allow = new Set(["workspace.filterFragmentsPlaceholder"]);
+    for (const [dict, label] of [
+        [zh, "zh"],
+        [en, "en"],
+    ]) {
+        for (const [key, value] of Object.entries(dict)) {
+            if (allow.has(key)) continue;
+            if (typeof value !== "string") continue;
+            assert.ok(
+                !value.includes("<"),
+                `${label} 的 ${key} 含裸尖括号，会被当标签解析掉`,
+            );
+        }
+    }
 });
 
 test("收起时摘要行跟着一起收，改规则也不把它拽出来", () => {
