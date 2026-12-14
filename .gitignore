@@ -2,3 +2,5 @@ node_modules/
 *.DS_Store
 dist/
 .claude/
+# 版本快照：完整源码副本，只在本机留档，不进仓库
+backups/

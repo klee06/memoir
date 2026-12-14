@@ -151,9 +151,6 @@ test("changed archived source is checked even before the UI stale flag updates",
     f.chat[0].mes = "changed historical fact";
     f.chat.push(...Array.from({ length: 20 }, () => ({ name: "A", mes: "new tail" })));
     await f.host.save({ key: "a" }, () => true);
-    // verifyApprovedSources 只在 memoirDataVersion === 2 时校验，
-    // 这里显式把版本摆到它认的那个值，验证"源改动会被拦住"这条契约本身。
-    f.store.memoirDataVersion = 2;
     await service(f).run();
     assert.equal(calls, 0);
     assert.equal(f.state.reason, "source-changed");

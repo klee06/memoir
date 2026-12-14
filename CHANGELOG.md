@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.12.4] - 2026-12-14
+
+### Fixed
+
+- 恢复「已归档楼层被改动」的校验。`verifyApprovedSources` 原先守着 `memoirDataVersion === 2`，而保存流程每次都把该字段写成 3（迁移补丁曾写 4），版本号再回不到 2，这道闸门从上线起就没打开过——改了已总结楼层的正文后，自动总结仍会照常往下跑。现在移除守卫，生成前与采纳前都按当前真实消息重算指纹，源变了明确抛 `source-changed`，不再静默继续。
+  受影响时有两条现成的修复路径：体检里那条「有变动」的提示，或总结区的「重新校验」按钮。
+- 补齐测试基线：8 个长期失败的文件全部修好（CRLF 下 import 剥离正则失效、DOM 桩缺失、楼层编号 0 起、隐藏楼层拦截移除、`assertCurrent` 改为强行覆盖等），产品代码除上面这一处外零改动。全量 28 个文件 193 个用例全通过。
+
 ## [1.4.1] - 2026-11-30
 
 ### Added

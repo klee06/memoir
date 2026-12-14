@@ -86,9 +86,10 @@ function waitForCheck(signal) {
 }
 
 async function verifyApprovedSources(store, messages) {
-    // 🐼 小熊猫：如果还没迁移完，暂时跳过校验
-    if (store.memoirDataVersion !== 2) return;
-
+    // 这里原先有一句 `if (store.memoirDataVersion !== 2) return;`（70c5bf9 引入），
+    // 但 saveCumulativeSummary 每次存盘都把版本写成 3、迁移补丁写作 4，
+    // 版本号再也回不到 2，这道闸门实际上从没打开过：已归档楼层被改也不拦。
+    // 校验体本身会逐条跳过越界区间，不需要再套一层开关。
     for (const range of store.approvedRanges || []) {
         // 🐼 防患于未然：如果越界（比如导入了异常数据），直接跳过，绝不报错卡死
         if (range.startMes < 0 || range.endMes >= messages.length) continue;
