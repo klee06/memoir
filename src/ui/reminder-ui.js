@@ -164,7 +164,7 @@ export function mountReminders(runtime) {
                 if (draft.origin === "automation") {
                     const key = `${chatKey}:${draft.id}:${draft.sourceHash}`;
                     if (verifiedDraft !== key) {
-                        const saved = await runtime.host.read(
+                        const saved = await runtime.host.readFresh(
                             runtime.host.identity(),
                         );
                         if (
@@ -251,7 +251,7 @@ export function mountReminders(runtime) {
         const stats = await getApprovedSummaryTokenStats(text);
         if (!current() || !Number.isFinite(stats.summaryTokens)) return;
         if (verifiedSummary !== signature) {
-            const saved = await runtime.host.read(runtime.host.identity());
+            const saved = await runtime.host.readFresh(runtime.host.identity());
             if (
                 !current() ||
                 !sameSummary(saved.store, summarySnapshot(store()))

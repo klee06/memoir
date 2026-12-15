@@ -9,8 +9,15 @@ export async function fixture(overrides = {}) {
     let disk = { store: structuredClone(store), messages: structuredClone(chat) };
     let failSave = false;
     const events = [];
+    // readFresh 是"动手前核对"的入口。夹具里等价于读盘（只做记录），
+    // 这样集成测试的语义不变，还能数出调用了几次。
+    const readFreshCalls = [];
     const host = { identity: () => ({ key: "a" }), assertCurrent: () => {}, context: () => ({ chat }),
         busy: () => false, capable: () => true, read: async () => structuredClone(disk),
+        readFresh: async () => {
+            readFreshCalls.push(1);
+            return structuredClone(disk);
+        },
         lock: async (_, action) => action(),
         save: async (_, verify) => {
             events.push("save");
@@ -37,6 +44,6 @@ export async function fixture(overrides = {}) {
     const actions = createAutomationActions({ host, getStore: () => store, getSettings: () => settings,
         generate: async () => structuredClone(draft), syncInjection: async () => ({ ready: true }),
         canInject: () => ({ ready: true }), ...overrides });
-    return { chat, store, state, host, events, actions, draft, settings,
+    return { chat, store, state, host, events, readFreshCalls, actions, draft, settings,
         failSave: value => { failSave = value; }, disk: () => disk };
 }

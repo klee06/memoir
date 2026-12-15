@@ -29,6 +29,7 @@ function fixture(processRange) {
         },
         lock: async (_, action) => action(),
         read: async () => ({ store: structuredClone(store), messages: chat }),
+        readFresh: async () => ({ store: structuredClone(store), messages: chat }),
     };
     const api = createAutomationService({
         host,

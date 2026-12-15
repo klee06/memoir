@@ -25,6 +25,7 @@ function fixture() {
         assertCurrent: () => {},
         lock: async (_t, action) => action(),
         read: async () => ({ store: structuredClone(store), messages: chat }),
+        readFresh: async () => ({ store: structuredClone(store), messages: chat }),
     };
     const service = createAutomationService({
         host,

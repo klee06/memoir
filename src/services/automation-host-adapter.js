@@ -8,6 +8,32 @@ const READBACK_INTERVAL_MS = 120;
 // 撞上流式生成还要排队。15 秒太紧，45 秒是留足后的值。
 const READ_TIMEOUT_MS = 45_000;
 
+// 页面级"内存可能和磁盘脱节"的信号。
+// 只在两种时候置真：页面从后台回到前台、同源其它页面写过 localStorage。
+// 一旦置真，下一次取数必须读盘，读成功后自动清掉。
+let pageSuspect = true;
+let pageHidden = false;
+let pageSignalsBound = false;
+
+function bindPageSignals() {
+    if (pageSignalsBound) return;
+    if (typeof document === "undefined" || !document.addEventListener) return;
+    pageSignalsBound = true;
+    document.addEventListener("visibilitychange", () => {
+        if (document.hidden) {
+            pageHidden = true;
+        } else if (pageHidden) {
+            pageHidden = false;
+            pageSuspect = true;
+        }
+    });
+    if (typeof window !== "undefined" && window?.addEventListener) {
+        window.addEventListener("storage", () => {
+            pageSuspect = true;
+        });
+    }
+}
+
 // Host contracts checked against ST 1.19.0, 06bde939f:
 // st-context.js, chats.js hideChatMessageRange, script.js getChat/saveMetadata.
 export function getChatIdentity(context) {
@@ -64,6 +90,8 @@ export function createAutomationHost({
     fetcher = globalThis.fetch,
 } = {}) {
     const identity = () => getChatIdentity(getContext());
+    // 本页最后一次"确认过盘上就是内存"的聊天；key 一变就自动失效。
+    let confirmedKey = "";
     const assertCurrent = (target) => {
         if (!target) throw automationError("chat-changed");
         const current = identity();
@@ -98,6 +126,10 @@ export function createAutomationHost({
             const data = await response.json();
             if (!Array.isArray(data) || !data[0]?.chat_metadata)
                 throw automationError("read-failed");
+            // 读成功 = 盘上此刻就是内存这一份，记下凭据。
+            // 之后的动手前核对可以直接信内存，直到页面离开或换聊天。
+            pageSuspect = false;
+            confirmedKey = target.key;
             return {
                 store: data[0].chat_metadata.extensions?.[EXTENSION_ID] || {},
                 messages: data.slice(1),
@@ -114,6 +146,26 @@ export function createAutomationHost({
             }
             throw error;
         }
+    }
+
+    /**
+     * 动手前的核对。
+     * 上一次读盘之后页面没离开过、聊天也没换，那盘上就是内存这一份，
+     * 直接用内存里的对象，不再搬一次整份存档。
+     * 其余情况（刚开页面、切了聊天、从后台回来、别的页面写过）一律读盘。
+     */
+    async function readFresh(target) {
+        bindPageSignals();
+        const context = getContext();
+        const store = context?.chatMetadata?.extensions?.[EXTENSION_ID];
+        if (store && target?.key === confirmedKey && !pageSuspect) {
+            return {
+                store,
+                messages: context.chat || [],
+                fromMemory: true,
+            };
+        }
+        return read(target);
     }
 
     /**
@@ -165,8 +217,13 @@ export function createAutomationHost({
         identity,
         assertCurrent,
         read,
+        readFresh,
         save,
         confirm,
+        // 测试与外部信号用：强制下一次取数走磁盘。
+        markSuspect: () => {
+            pageSuspect = true;
+        },
         context: getContext,
         busy: () => typeof isGenerating !== "function" || isGenerating(),
         saving: () => isSaving(),

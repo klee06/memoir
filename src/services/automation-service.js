@@ -432,7 +432,7 @@ export function createAutomationActions({
 
     async function commit(target, draft, before, assertValid = () => {}) {
         await validateDraft(target, draft, before);
-        let remote = await host.read(target);
+        let remote = await host.readFresh(target);
         host.assertCurrent(target);
         const inSync = () =>
             contentKey(remote.store) === contentKey(before) &&
@@ -992,7 +992,7 @@ export function createAutomationService({
                         await waitForCheck(signal);
                         host.assertCurrent(target);
                     }
-                    const remote = await host.read(target);
+                    const remote = await host.readFresh(target);
                     host.assertCurrent(target);
                     signal.throwIfAborted();
                     const matches =
@@ -1393,7 +1393,7 @@ export function createAutomationService({
                 const invoke = async () => {
                     const config = state();
                     let remote = host.capable()
-                        ? await host.read(target)
+                        ? await host.readFresh(target)
                         : null;
                     host.assertCurrent(target);
                     const inSync = () =>

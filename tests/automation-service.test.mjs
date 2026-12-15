@@ -10,7 +10,8 @@ function fixture(processRange) {
     let key = "a";
     const host = { identity: () => ({ key }), context: () => ({ chat }), busy: () => false,
         capable: () => true, assertCurrent: t => { if (t.key !== key) throw new Error("changed"); },
-        lock: async (_, action) => action(), read: async () => ({ store: structuredClone(store), messages: chat }) };
+        lock: async (_, action) => action(), read: async () => ({ store: structuredClone(store), messages: chat }),
+        readFresh: async () => ({ store: structuredClone(store), messages: chat }) };
     const service = createAutomationService({ host, getStore: () => store,
         getSettings: () => ({ summaryGenerationMode: "independent-api", independentApiConfig: { apiUrl: "url", model: "model" } }),
         processRange });

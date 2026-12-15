@@ -148,3 +148,68 @@ test("save can skip its own readback when the caller reads the disk itself", asy
     assert.equal(h.writes(), 1);
     assert.equal(h.reads.length, 0);
 });
+
+function memoryHost() {
+    const chat = [{ name: "A", mes: "hello" }];
+    const context = {
+        chatId: "file", characterId: 0,
+        characters: [{ name: "A", avatar: "a.png" }],
+        getRequestHeaders: () => ({}),
+        saveChat: async () => {},
+        chatMetadata: { extensions: { chat_compactor: { cumulativeSummary: "x" } } },
+        chat,
+    };
+    let reads = 0;
+    const host = createAutomationHost({
+        getContext: () => context,
+        isGenerating: () => false,
+        hideRange: async () => {},
+        locks: { request: async (_, __, fn) => fn({}) },
+        fetcher: async () => {
+            reads += 1;
+            return { ok: true, json: async () => [
+                { chat_metadata: { extensions: { chat_compactor: { cumulativeSummary: "x" } } } },
+                ...chat,
+            ] };
+        },
+    });
+    return { host, context, reads: () => reads };
+}
+
+test("readFresh reads the disk once, then trusts memory until something happens", async () => {
+    const h = memoryHost();
+    const first = await h.host.readFresh(h.host.identity());
+    assert.equal(h.reads(), 1);
+    assert.equal(first.fromMemory, undefined);
+
+    const second = await h.host.readFresh(h.host.identity());
+    assert.equal(h.reads(), 1, "第二次不该再读盘");
+    assert.equal(second.fromMemory, true);
+    assert.equal(second.messages, h.context.chat, "内存模式给的是上下文里的同一个对象");
+});
+
+test("readFresh reads the disk again after the page was away", async () => {
+    const h = memoryHost();
+    await h.host.readFresh(h.host.identity());
+    h.host.markSuspect();
+    const again = await h.host.readFresh(h.host.identity());
+    assert.equal(h.reads(), 2);
+    assert.equal(again.fromMemory, undefined);
+});
+
+test("readFresh reads the disk when the chat changes", async () => {
+    const h = memoryHost();
+    await h.host.readFresh(h.host.identity());
+    h.context.chatId = "other";
+    const other = await h.host.readFresh(h.host.identity());
+    assert.equal(h.reads(), 2);
+    assert.equal(other.fromMemory, undefined);
+});
+
+test("readFresh falls back to the disk when the memory store is missing", async () => {
+    const h = memoryHost();
+    delete h.context.chatMetadata.extensions.chat_compactor;
+    const fresh = await h.host.readFresh(h.host.identity());
+    assert.equal(h.reads(), 1);
+    assert.equal(fresh.fromMemory, undefined);
+});

@@ -52,6 +52,7 @@ async function fixture({ saved = true, manual = false } = {}) {
         identity: () => ({ key: f.key }), busy: () => false, saving: () => false,
         context: () => ({ chatMetadata: { extensions: { chat_compactor: f.store } } }),
         read: async () => f.read ? f.read() : ({ store: { ...structuredClone(f.store), automation: { pending: saved ? f.draft : null } } }),
+        readFresh: async () => f.read ? f.read() : ({ store: { ...structuredClone(f.store), automation: { pending: saved ? f.draft : null } } }),
     } };
     globalThis.__reminderFixture = { f, createReminderService, summarySnapshot, sameSummary };
     const prelude = `const {f,createReminderService,summarySnapshot,sameSummary}=globalThis.__reminderFixture;const seq=${++sequence};

@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.15.7] - 2026-12-16
+
+### Changed
+
+- **动手前不再每次都读整份存档。** 新增 `readFresh()`：上一次读盘之后页面没离开过、聊天也没换，就直接用 `chatMetadata` 里的对象，不再搬一次 26MB。原来的 `read()` 保留，用在真正必须看盘的地方。
+- 只有三种情况会读盘：页面从后台回到前台、换了聊天/分支（`confirmedKey` 不匹配）、同源其它页面写过 `localStorage`。其余全部走内存，返回 `fromMemory: true`。
+- 换成 `readFresh` 的位置：自动对账（`run`）、采纳前核对（`commit`）、每次点按钮的前置核对（`manual`）、草稿提醒校验、融合提醒校验。
+- **仍然读盘的四处不动**：盘上落后时的重读、崩溃恢复（`recover`）、撤销（`undo`）、失败后的收尾核对。这些要么是低频高风险，要么本来就在罕见路径上。
+
+### Not done
+
+- 没有加时间兜底（“超过 N 分钟补读一次”）。状态真要漂移，`confirm` 在写的时候就会报出来，拖不到几分钟后；加了只会让人莫名卡顿。
+- 没有做开关。判定全自动，用户不用考虑什么时候开什么时候关。
+
+### Tests
+
+- `tests/automation-host-adapter.test.mjs` 新增 4 例：首次读盘后信任内存、页面离开后重新读盘、换聊天重新读盘、内存 store 缺失时退回读盘。
+- 其余测试里手写的 host 桩补上 `readFresh`（`fixture`、`automation-service`、`automation-lock-recovery`、`batch10-lock`、`reminder-ui`），并把六处“模拟盘上内容”的桩从 `read` 挪到 `readFresh`。
+- 全量 37 个文件 272 例全绿（2.15.6 为 267 例）。
+
 ## [2.15.6] - 2026-12-16
 
 ### Fixed

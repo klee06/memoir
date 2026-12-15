@@ -190,7 +190,7 @@ test("an incomplete batch waits without generating", async () => {
     f = await fixture({ generate: async () => { calls++; return structuredClone(f.draft); } });
     f.chat.splice(5);
     // 当前实现会先做一次盘上对账（一致才继续选区间），所以 read 必须返回与内存一致的视图
-    f.host.read = async () => ({ store: structuredClone(f.store), messages: structuredClone(f.chat) });
+    f.host.readFresh = async () => ({ store: structuredClone(f.store), messages: structuredClone(f.chat) });
     await service(f).run();
     assert.equal(f.state.paused, false);
     assert.equal(f.state.status, "waiting");
@@ -202,9 +202,9 @@ for (const delay of [350, 1000, 3000]) {
         let f, calls = 0, saving = true;
         f = await fixture({ generate: async () => { calls++; return structuredClone(f.draft); } });
         f.host.saving = () => saving;
-        const read = f.host.read;
-        f.host.read = async target => {
-            const saved = await read(target);
+        const readFresh = f.host.readFresh;
+        f.host.readFresh = async target => {
+            const saved = await readFresh(target);
             if (saving) saved.messages.pop();
             return saved;
         };
@@ -222,9 +222,9 @@ for (const delay of [350, 1000, 3000]) {
 test("a genuine saved conflict still pauses without saving or generating", async () => {
     let calls = 0;
     const f = await fixture({ generate: async () => { calls++; throw new Error("must not generate"); } });
-    const read = f.host.read;
-    f.host.read = async target => {
-        const saved = await read(target);
+    const readFresh = f.host.readFresh;
+    f.host.readFresh = async target => {
+        const saved = await readFresh(target);
         saved.messages[0].mes = "a different page edited this message";
         return saved;
     };
@@ -239,9 +239,9 @@ test("a native save that starts during readback is rechecked before generation",
     const f = await fixture();
     let saving = false, reads = 0;
     f.host.saving = () => saving;
-    const read = f.host.read;
-    f.host.read = async target => {
-        const saved = await read(target);
+    const readFresh = f.host.readFresh;
+    f.host.readFresh = async target => {
+        const saved = await readFresh(target);
         if (++reads === 1) {
             saved.messages.pop();
             saving = true;
@@ -259,7 +259,7 @@ test("a stalled native save returns to waiting within its budget without writes"
     const f = await fixture();
     f.host.saving = () => true;
     let reads = 0;
-    f.host.read = async () => { reads++; throw new Error("must not read while saving"); };
+    f.host.readFresh = async () => { reads++; throw new Error("must not read while saving"); };
     await service(f).run();
     assert.equal(f.state.status, "waiting");
     assert.equal(f.state.paused, false);
@@ -344,10 +344,13 @@ test("cancelling during adoption leaves a recoverable transaction, never repeats
 test("read timeout pauses under its own reason and skips the closing re-read", async () => {
     const f = await fixture();
     const reads = [];
-    f.host.read = async (target) => {
+    const failRead = async (target) => {
         reads.push(target);
         throw Object.assign(new Error("read-timeout"), { code: "read-timeout" });
     };
+    // 对账与收尾核对都要能抛，才能验证"超时之后不再二次读"。
+    f.host.readFresh = failRead;
+    f.host.read = failRead;
     await service(f).run();
     assert.equal(f.state.paused, true);
     assert.equal(f.state.reason, "read-timeout");
@@ -366,4 +369,10 @@ test("hiding confirms by reading the disk instead of writing the chat file twice
     assert.equal(f.events.indexOf("confirm"), f.events.indexOf("hide") + 1);
     // 只剩"进隐藏前记意图"和"终态"两次写。
     assert.equal(f.events.filter((e) => e === "save").length, 2);
+});
+
+test("pre-flight reconciliation goes through the memory-aware read", async () => {
+    const f = await fixture();
+    await service(f).run();
+    assert.ok(f.readFreshCalls.length > 0, "对账应走 readFresh，而不是每次都读盘");
 });
