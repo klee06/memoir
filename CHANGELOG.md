@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.15.13] - 2026-12-16
+
+### Changed
+
+- **提示条统一成「语义色圆底 + 爪」。** 原来 `notify()` 和 `notifyDetail()` 各自硬编码一条 4.5px 左侧竖条，和 2.15.11 修超时数字时同款问题：改一处忘一处。现在抽出一个 `toastShell()`（导出，带单测），按语义色算 17% 透明圆底 + 语义色爪印，深色档 error 用 `#f08a84` 与面板 `--sev` 对齐；常驻提醒条也不再是唯一「没爪」的例外。
+- **两端尺寸分级。** 单行手机圆 22 / 爪 13 / 高 40，桌面 24 / 14 / 43；双行手机 26 / 15、桌面 28 / 16。顶部统一 `safe-area + 56px`（原手机 10 / 桌面 18），让提示条不再压住聊天首行。
+- **长文案不再被挤成窄条。** 外壳只写 `left:50%` 时，shrink-to-fit 的可用宽度只有半个屏，一次失败的长原因会被折成四五行的细柱。现在显式 `width: max-content` + `max-width: calc(100vw - 28px)`，短提示仍贴着文字，长提示撑到上限再折两行。
+- **复制诊断改成浮层。** 原来点「复制诊断」是把 textarea 塞进 `#cc-console-log`，而那个容器在「请求」tab 下是 `hidden`——屏幕上什么都没有，只有一条 toast 说「已在下面选中」，还顺手把整份列表 `textContent=""` 清掉了。现在挂在 `#cc-overlay` 里做浮层：标题 + 关闭 + 可选文本域，点遮罩关闭，列表一根不动。复制按钮也有了「已复制 / 复制失败」两态（1.6 秒回落，带防连点），和旁边「保存」按钮的反馈对齐。
+- **诊断首行带上聊天名。** `memoir 2.15.13 · 聘江山·前传`，多档并存时一眼能认出是哪份。没有聊天名时不留孤立的 `·`。
+
+### Note
+
+- 提醒条按钮改用 `currentColor`，`.cc-reminder-view` 的边框底色从写死的白 18% 改 `color-mix`，浅色主题下不再隐形。
+- 复制出去的内容**不折叠**：界面为读，文本为证。
+
 ## [2.15.12] - 2026-12-16
 
 ### Changed

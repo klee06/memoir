@@ -329,6 +329,7 @@ export function groupConsoleEntries(list = []) {
 export function formatDiagnostics({
     version = "",
     header = "",
+    chat = "",
     requestText = "",
     requestLimit = 0,
     all = false,
@@ -336,7 +337,8 @@ export function formatDiagnostics({
     const stats = consoleStats();
     const shown = getConsoleLog({ all }).length;
     const lines = [];
-    if (version) lines.push(`memoir ${version}`);
+    // 第一行带聊天名：诊断发出去以后，对方第一眼就知道是哪份存档
+    if (version) lines.push(`memoir ${version}${chat ? ` · ${chat}` : ""}`);
     if (header) lines.push(header);
     // 条数由调用方传（它才知道请求日志的容量），这里不 import 请求日志，
     // 避免两个服务互相依赖。

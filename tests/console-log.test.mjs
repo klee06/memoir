@@ -149,6 +149,14 @@ test("请求为空时也给出占位，不会出现空段", () => {
     assert.ok(text.includes("（没有记录）"));
 });
 
+test("诊断首行带聊天名，没名字时不留空点", () => {
+    reset();
+    const named = formatDiagnostics({ version: "2.15.12", chat: "聘江山·前传" });
+    assert.ok(named.startsWith("memoir 2.15.12 · 聘江山·前传"));
+    const bare = formatDiagnostics({ version: "2.15.12" });
+    assert.ok(bare.startsWith("memoir 2.15.12\n"), "没有聊天名就不要挂个孤零零的点");
+});
+
 test("formatConsoleLog 每行「时间 级别 正文」", () => {
     reset();
     pushConsoleEntry({ level: "warn", text: "careful", at: 1766000000000 });

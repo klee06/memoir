@@ -8,6 +8,7 @@ import {
     formatRequestLog,
     hasMultipleChats,
     requestKindLabel,
+    currentChatLabel,
     MAX_ENTRIES as REQUEST_LOG_MAX,
 } from "../services/request-log-service.js";
 import {
@@ -730,20 +731,45 @@ async function copyText(text) {
     }
 }
 
-/** 复制也失败时，把文本摊在卡片里让用户长按 */
+/**
+ * 复制也失败时，把文本摊在一个独立浮层里让用户长按。
+ *
+ * 以前是直接往 `#cc-console-log` 里塞 textarea：那个容器在「请求」tab 下是
+ * hidden 的，于是屏幕上什么都没有，只有一条 toast 说「已在下面选中」；
+ * 而且它把整份列表清空了，得切一次 tab 才回来。现在改成挂在 dialog 里的
+ * 覆盖层：不碰列表，不受当前 tab 影响，自带「关闭」。
+ */
 function showManualCopy(text) {
-    const host = document.getElementById("cc-console-log");
-    if (!host) return;
-    const area = document.createElement("textarea");
-    area.className = "cc-log-manual";
-    area.value = text;
-    area.setAttribute("readonly", "readonly");
-    host.textContent = "";
-    host.appendChild(area);
-    host.hidden = false;
+    const dialog = document.getElementById(ID.overlay);
+    if (!dialog) return;
+    dialog.querySelector(".cc-copyfallback")?.remove();
+    const overlay = document.createElement("section");
+    overlay.className = "cc-copyfallback";
+    overlay.setAttribute("role", "dialog");
+    overlay.setAttribute("aria-modal", "true");
+    overlay.setAttribute("aria-label", t("settings.copyFallbackTitle"));
+    overlay.innerHTML = `
+        <div class="cc-copyfallback-card">
+            <div class="cc-copyfallback-head">
+                <strong>${t("settings.copyFallbackTitle")}</strong>
+                <button type="button" class="cc-btn cc-btn-sm cc-copyfallback-close">${t("settings.copyFallbackClose")}</button>
+            </div>
+            <textarea class="cc-log-manual" readonly></textarea>
+        </div>`;
+    const area = overlay.querySelector("textarea");
+    if (area) area.value = text;
+    const close = () => overlay.remove();
+    overlay.addEventListener("click", (event) => {
+        // 点卡片外面才关，点文本框里是在选字
+        if (event.target === overlay) close();
+    });
+    overlay
+        .querySelector(".cc-copyfallback-close")
+        ?.addEventListener("click", close);
+    dialog.appendChild(overlay);
     try {
-        area.focus();
-        area.select();
+        area?.focus();
+        area?.select();
     } catch {
         /* 忽略 */
     }
@@ -757,6 +783,8 @@ function buildDiagnostics() {
     return formatDiagnostics({
         version: VERSION,
         header,
+        // 发出去时对方第一眼要知道是哪份存档
+        chat: currentChatLabel(),
         requestText: formatRequestLog(),
         requestLimit: REQUEST_LOG_MAX,
         all: logFilter === "all",
@@ -778,9 +806,20 @@ function bindRequestLog() {
         ?.addEventListener("click", () => setLogFilter("all"));
     document
         .getElementById("cc-request-log-copy")
-        ?.addEventListener("click", async () => {
+        ?.addEventListener("click", async (event) => {
+            const btn = event.currentTarget;
+            // 连点两下时别把「已复制」当成原标签存下来
+            const label = btn.dataset.label || btn.textContent;
+            btn.dataset.label = label;
             const text = buildDiagnostics();
             const ok = await copyText(text);
+            // 按钮自己先说结果，不再只靠一条会消失的 toast
+            btn.textContent = ok
+                ? t("settings.diagnosticsCopyDone")
+                : t("settings.diagnosticsCopyFail");
+            window.setTimeout(() => {
+                btn.textContent = label;
+            }, 1600);
             if (ok) notify("success", t("settings.diagnosticsCopied"));
             else showManualCopy(text);
         });
@@ -960,8 +999,6 @@ function formatConsoleSpan(first, last) {
 function renderConsoleLog() {
     const box = document.getElementById("cc-console-log");
     if (!box) return;
-    // 上一次复制失败留下的手动复制框，重绘时清掉
-    if (box.querySelector(".cc-log-manual")) box.textContent = "";
     const stats = consoleStats();
     const list = getConsoleLog({ all: logFilter === "all" });
     // 只在渲染层折叠：缓冲一条不动，复制诊断仍是逐条原文
@@ -1330,8 +1367,8 @@ function injectStyles() {
 const CSS = `
 /* 提醒条：和 notify()/notifySummaryStatus 同一套外观，只是常驻 */
 .cc-reminder-toast{padding-right:26px!important}
-.cc-reminder-toast .cc-reminder-view{display:block;width:100%;min-height:32px;margin-top:8px;padding:6px 12px;border:1px solid rgba(255,255,255,.18);border-radius:8px;background:rgba(255,255,255,.08);color:inherit;font:inherit;writing-mode:horizontal-tb;cursor:pointer}
-.cc-reminder-toast .cc-reminder-view:hover{background:rgba(255,255,255,.14)}
+.cc-reminder-toast .cc-reminder-view{display:block;width:100%;min-height:32px;margin-top:8px;padding:6px 12px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:8px;background:color-mix(in srgb,currentColor 10%,transparent);color:inherit;font:inherit;writing-mode:horizontal-tb;cursor:pointer}
+.cc-reminder-toast .cc-reminder-view:hover{background:color-mix(in srgb,currentColor 18%,transparent)}
 .cc-reminder-toast .cc-reminder-view:focus-visible{outline:2px solid currentColor;outline-offset:2px}
 .cc-reminder-toast .cc-reminder-close{position:absolute;top:3px;right:5px;width:22px;height:22px;display:flex;align-items:center;justify-content:center;border:0;background:transparent;color:inherit;opacity:.45;font-size:14px;line-height:1;cursor:pointer}
 .cc-reminder-toast .cc-reminder-close:hover{opacity:.9}
@@ -1495,6 +1532,10 @@ const CSS = `
 .cc-log-privacy{font-size:.76em;color:#f0b35a;margin-top:6px;line-height:1.45}
 .cc-log-privacy[hidden]{display:none!important}
 .cc-log-manual{width:100%;min-height:160px;box-sizing:border-box;padding:8px;border-radius:10px;border:1px solid color-mix(in srgb,var(--cc-border) 60%,transparent);background:var(--cc-field);color:var(--cc-text);font-family:ui-monospace,Menlo,monospace;font-size:.8em;line-height:1.5;resize:vertical}
+.cc-copyfallback{position:fixed;inset:0;z-index:2147483646;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(0,0,0,.45);backdrop-filter:blur(4px)}
+.cc-copyfallback-card{width:min(560px,100%);max-height:calc(100dvh - 44px);display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:14px;background:var(--cc-surface);border:1px solid color-mix(in srgb,var(--cc-border) 70%,transparent);box-shadow:0 18px 48px rgba(0,0,0,.35);box-sizing:border-box}
+.cc-copyfallback-head{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:.92em;color:var(--cc-text)}
+.cc-copyfallback .cc-log-manual{flex:1;min-height:200px;max-height:58dvh;resize:none}
 .cc-prompt-note{font-size:.84em;line-height:1.5;margin-top:8px}.cc-note-warning{color:#f0b35a}.cc-note-dirty{color:#ffdf80;font-weight:600}
 .cc-segment-meta{font-size:.84em;color:var(--cc-dim);line-height:1.5;margin-bottom:10px}.cc-segment-summary{min-height:160px}
 .cc-inject-row{display:flex;flex-direction:column;gap:4px}

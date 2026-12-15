@@ -76,11 +76,13 @@ export function stripSummaryHeaderLines(body) {
     return lines.slice(index).join("\n").trim();
 }
 
-// toast 语义色：深色底用亮一档，浅色底用压深一档，两种背景下都够对比
+// toast 语义色：深色底用亮一档，浅色底用压深一档，两种背景下都够对比。
+// error 这一对跟面板里的 --sev 对齐（深色 #f08a84 / 浅色 #b8443f）：
+// 弹窗和面板同时出现时，两处红不能是两个红。
 const TOAST_ACCENT = {
     info: { dark: "#3b82f6", light: "#2563eb" },
     warning: { dark: "#f59e0b", light: "#d97706" },
-    error: { dark: "#ef4444", light: "#dc2626" },
+    error: { dark: "#f08a84", light: "#b8443f" },
     success: { dark: "#22c55e", light: "#16a34a" },
 };
 
@@ -92,41 +94,76 @@ function toastPalette(type) {
 }
 
 /**
- * 爪印水印：颜色和左侧条同源，保证永远不会出现「绿条配蓝爪」。
+ * 爪印：语义色的实心爪，尺寸由调用方给。
  *
- * 它是一个独立的 flex 格子（42px），不压在文字上：
- * 试过让文字盖在爪印上面（z-index 分层），短句右端正好顶到爪印，
- * 「已总结完成」的最后一两个字会被色块糊住，读起来发脏。
- * 宁可卡片宽一点，也不让字和图案打架。
- * 卡片是 fit-content，短句时卡片自然变宽；长句到 max-width 才换行，图案始终在右端。
+ * 以前它是一枚 42px 的水印，单独占卡片右端一格。现在改成塞进 17% 圆底里的
+ * 小图标（丙方案）——同样一块面积，圆底把「红 / 绿 / 橙 / 蓝」摊开成一整块，
+ * 比一根 4.5px 竖条更容易一眼认出是成功还是失败，也不再需要为短句预留宽度。
  */
-function pawMarkup(accent) {
-    return `<svg viewBox="0 0 48 48" aria-hidden="true" style="flex:0 0 42px;align-self:center;width:42px;height:42px;display:block;pointer-events:none"><path d="M24 45 C15.5 45 8 38.6 8 31.2 C8 25.6 11.6 22.2 16.2 22.2 C18.8 22.2 21.4 23.4 24 25.6 C26.6 23.4 29.2 22.2 31.8 22.2 C36.4 22.2 40 25.6 40 31.2 C40 38.6 32.5 45 24 45 Z" fill="${accent}" opacity=".95"></path><circle cx="7.6" cy="17.2" r="4.1" fill="${accent}" opacity=".88"></circle><circle cx="17.6" cy="10.2" r="4.7" fill="${accent}" opacity=".88"></circle><circle cx="30.4" cy="10.2" r="4.7" fill="${accent}" opacity=".88"></circle><circle cx="40.4" cy="17.2" r="4.1" fill="${accent}" opacity=".88"></circle></svg>`;
+function pawSvg(accent, size) {
+    return `<svg viewBox="0 0 48 48" aria-hidden="true" style="width:${size}px;height:${size}px;display:block;pointer-events:none"><path d="M24 45 C15.5 45 8 38.6 8 31.2 C8 25.6 11.6 22.2 16.2 22.2 C18.8 22.2 21.4 23.4 24 25.6 C26.6 23.4 29.2 22.2 31.8 22.2 C36.4 22.2 40 25.6 40 31.2 C40 38.6 32.5 45 24 45 Z" fill="${accent}" opacity=".95"></path><circle cx="7.6" cy="17.2" r="4.1" fill="${accent}" opacity=".88"></circle><circle cx="17.6" cy="10.2" r="4.7" fill="${accent}" opacity=".88"></circle><circle cx="30.4" cy="10.2" r="4.7" fill="${accent}" opacity=".88"></circle><circle cx="40.4" cy="17.2" r="4.1" fill="${accent}" opacity=".88"></circle></svg>`;
 }
 
 /**
- * 提示条外壳：两种提示（一句话的 notify、带标题的 notifyDetail）共用这一套。
+ * 给十六进制色加透明度。
+ *
+ * 不用 `color-mix()`：那要求 iOS 16.2+，旧机器上会整块变透明，只剩一个孤零零的爪。
+ * 这里手算 rgba，所有内核都能吃。
+ */
+function withAlpha(hex, alpha) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || "").trim());
+    if (!m) return hex;
+    const n = parseInt(m[1], 16);
+    return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+}
+
+/**
+ * 提示条外壳：一句话的 notify 与带标题的 notifyDetail 共用这一套，
+ * 连左边的圆底爪也由这里产出——两边各写一份，迟早改一处忘一处。
+ *
+ * 尺寸分两档，为的是「手机和电脑看起来是同一个东西」：
+ * - compact（单行短提示）：手机圆 22 / 桌面圆 24，配 9px 上下内边距，
+ *   整条高度与换版前基本一致（换版前手机约 40px、桌面约 43px）；
+ * - 双行（带标题）：手机 26 / 桌面 28，手机上比桌面小一档，窄屏才不显笨。
  *
  * 底色用实色而不是毛玻璃：毛玻璃在任何背景上都会被拉成同一个灰调，
  * 深色主题里跟正文分不开。实色的任务是把卡片从背景里抬起来，深浅两边
  * 靠同一个方向——深色底上比背景亮，浅色底上比背景暗。
  * pointer-events 和各处交互留给调用方自己加，这里只管长相。
  */
-function toastShellStyle({ dark, isMobile }) {
+export function toastShell({
+    dark = true,
+    isMobile = false,
+    accent = TOAST_ACCENT.info.dark,
+    compact = false,
+    leadAlign = "center",
+} = {}) {
     const fontSize = isMobile ? 12 : 13;
-    const padding = isMobile ? "11px 15px" : "12px 17px";
+    const circle = compact ? (isMobile ? 22 : 24) : isMobile ? 26 : 28;
+    const paw = compact ? (isMobile ? 13 : 14) : isMobile ? 15 : 16;
+    const padding = compact
+        ? "9px 13px"
+        : isMobile
+          ? "10px 14px 10px 12px"
+          : "11px 16px 11px 14px";
     const radius = isMobile ? 10 : 12;
     const maxWidth = isMobile ? "calc(100vw - 28px)" : "380px";
-    const top = isMobile ? 10 : 18;
-    return `
+    // 两端同一个值：手机上要让开状态栏与酒馆顶栏，桌面留同样的呼吸位，
+    // 截图对比时不会一个贴顶、一个悬空。
+    const top = 56;
+    const style = `
         position: fixed;
         top: calc(env(safe-area-inset-top, 0px) + ${top}px);
         left: 50%;
         transform: translateX(-50%);
+        /* 必须显式 max-content：只写 left:50% 时，shrink-to-fit 的可用宽度
+           只剩半个屏，长一点的失败文案会被挤成四五行窄条。 */
+        width: max-content;
+        max-width: ${maxWidth};
         z-index: 2147483647 !important;
         display: flex;
-        align-items: stretch;
-        gap: 9px;
+        align-items: flex-start;
+        gap: ${compact ? 8 : 9}px;
         background: ${dark ? "rgba(39, 50, 64, 0.97)" : "rgba(226, 235, 246, 0.98)"};
         color: ${dark ? "#eef2f7" : "#1f2937"};
         padding: ${padding};
@@ -137,10 +174,12 @@ function toastShellStyle({ dark, isMobile }) {
         font-size: ${fontSize}px;
         line-height: 1.5;
         text-align: left;
-        max-width: ${maxWidth};
         overflow: hidden;
         transition: opacity 0.4s;
     `;
+    // 常驻条底下还有「查看」按钮，圆跟整块垂直居中会显低，那边传 flex-start。
+    const lead = `<span aria-hidden="true" style="position:relative;z-index:2;flex:0 0 ${circle}px;width:${circle}px;height:${circle}px;align-self:${leadAlign};border-radius:999px;display:flex;align-items:center;justify-content:center;background:${withAlpha(accent, 0.17)}">${pawSvg(accent, paw)}</span>`;
+    return { style, lead };
 }
 
 /**
@@ -322,9 +361,10 @@ export function notify(type, message) {
     const isMobile =
         globalThis.matchMedia?.("(max-width: 720px)")?.matches ?? false;
 
-    toast.style.cssText = `${toastShellStyle({ dark, isMobile })} pointer-events: none;`;
-    // 左侧色条代替整块底色，长文案也不会糊成一片；爪印单独占一格，永远在文字右边
-    toast.innerHTML = `<span style="position:relative;z-index:2;flex:0 0 4.5px;border-radius:2.5px;background:${accent}"></span><span style="position:relative;z-index:2;flex:1;min-width:0">${message}</span>${pawMarkup(accent)}`;
+    const shell = toastShell({ dark, isMobile, accent, compact: true });
+    toast.style.cssText = `${shell.style} pointer-events: none;`;
+    // 圆底爪代替了原来的 4.5px 左侧竖条：同一个语义色，面积更大更好认
+    toast.innerHTML = `${shell.lead}<span style="position:relative;z-index:2;flex:1;min-width:0">${message}</span>`;
 
     // 挂载并强行置顶
     const dialog = document.getElementById("cc-overlay");
@@ -378,10 +418,16 @@ export function notifyDetail({
     const isMobile =
         globalThis.matchMedia?.("(max-width: 720px)")?.matches ?? false;
 
-    toast.style.cssText = `${toastShellStyle({ dark, isMobile })} pointer-events: auto; cursor: pointer;`;
-
-    const bar = document.createElement("span");
-    bar.style.cssText = `position:relative;z-index:2;flex:0 0 4.5px;border-radius:2.5px;background:${accent}`;
+    // 常驻条（timeout 0）底下还有「查看」「关闭」，圆跟整块居中会显低，
+    // 让它贴顶对齐；一次性的状态条居中最自然。
+    const shell = toastShell({
+        dark,
+        isMobile,
+        accent,
+        compact: false,
+        leadAlign: Number(timeout) > 0 ? "center" : "flex-start",
+    });
+    toast.style.cssText = `${shell.style} pointer-events: auto; cursor: pointer;`;
 
     const content = document.createElement("span");
     content.style.cssText = "position:relative;z-index:2;flex:1;min-width:0";
@@ -399,10 +445,9 @@ export function notifyDetail({
     body.textContent = message;
 
     content.append(heading, body);
-    toast.append(bar, content);
-    // 常驻条（timeout 0）不加爪印：它一直挂在屏幕上，爪印会长期占着一块，
-    // 滚动正文时那块始终亮着，反而比不加更吵。
-    if (Number(timeout) > 0) toast.insertAdjacentHTML("beforeend", pawMarkup(accent));
+    // 圆底爪对常驻条同样保留：少了它，左边会空一块，像缺了图标
+    toast.insertAdjacentHTML("afterbegin", shell.lead);
+    toast.appendChild(content);
 
     // 面板开着时挂进 dialog，否则会被遮罩盖住
     const dialog = document.getElementById("cc-overlay");
