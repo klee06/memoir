@@ -13,6 +13,7 @@
 - Another tab may hold the operation lock. A stale tab must reload before editing newer saved data. This coordination does not cover other devices or other extensions writing the same chat.
 - Hiding also requires enabled, usable injection. Automatic chat depth must have a provable contiguous boundary; a missing character-layer anchor or disabled injection blocks hiding.
 - Undo applies only to the most recent automatic adoption whose summary and source still match. Subsequent editing or fusion can invalidate it. Switching to semi-automatic does not undo prior changes.
+- If the panel shows waiting while the next batch already says it can start, and the recovery entry is present, the manual lock is held by a task that never settled — typically a settings save that arrived while a long generation was running. Wait up to 45 seconds for the recovery entry to enable itself, then use it. Reloading the page also clears the in-memory lock. Do not keep generating the same range.
 
 This guide covers the most common setup and runtime issues for Memoir.
 

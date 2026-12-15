@@ -804,6 +804,10 @@ export function createAutomationService({
     // 融合出结果后还剩注入同步等收尾步骤，这些都是本地操作，
     // 20 秒还没走完就说明卡住了。
     const SETTLE_MS = 20000;
+    // 手动操作等上一批退出时的上限。正常收尾（写盘 + 注入同步）都在 3 秒内；
+    // 超过还在等，说明底层请求没响应 abort、active 永远不会结算。
+    // 不能无限等：等下去 manualBusy 就再也回不来，整个插件都被判成"忙"。
+    const MANUAL_ACTIVE_WAIT_MS = 3000;
     let manualBusy = false;
     let manualSince = 0;
     // 本次手动操作是否允许长时间执行（融合）
@@ -1138,9 +1142,10 @@ export function createAutomationService({
                       ? LONG_RUNNING_MS
                       : STUCK_MS;
             const manualAnchor = settleSince > 0 ? settleSince : manualSince;
+            // 这里不再要求 active 为空：底层请求不结算时 active 会一直挂着，
+            // 而 manualBusy 早就该超时了。只看手动锁自己的时长。
             const manualStale =
                 manualBusy &&
-                !active &&
                 manualAnchor > 0 &&
                 now - manualAnchor >= manualLimit;
             const flagged =
@@ -1246,8 +1251,25 @@ export function createAutomationService({
                 if (!active && deadlock) {
                     // 自己这页残留的状态：直接复位，不让一句"请稍后重试"把人卡死
                     manualBusy = false;
+                    manualSince = 0;
+                    manualLongRunning = false;
+                    settleSince = 0;
                     busyNoticeAt = 0;
                     changeStage("idle");
+                } else if (recovery && deadlock) {
+                    // 用户主动点了「恢复」，锁也已经超过阈值：不再等那个
+                    // 永远不会结算的旧任务。恢复不生成新总结、不重复写入，
+                    // 后面仍然走磁盘对账，所以摘掉内存锁是安全的。
+                    cancel();
+                    controller = null;
+                    active = null;
+                    manualBusy = false;
+                    manualSince = 0;
+                    manualLongRunning = false;
+                    settleSince = 0;
+                    busyNoticeAt = 0;
+                    changeStage("idle");
+                    notify();
                 } else if (active) {
                     // 上一批还在跑：等它结束（最多 8 秒），而不是立刻拒绝
                     await Promise.race([
@@ -1283,7 +1305,16 @@ export function createAutomationService({
             };
             try {
                 cancel();
-                if (active) await active;
+                // 上一批可能因为底层请求不响应 abort 而永不结算，这里不能死等。
+                // 等满 MANUAL_ACTIVE_WAIT_MS 就继续，后面的 host.lock 与
+                // 磁盘一致性校验仍然会拦住真正冲突的写入。
+                if (active)
+                    await Promise.race([
+                        Promise.resolve(active).catch(() => {}),
+                        new Promise((resolve) =>
+                            setTimeout(resolve, MANUAL_ACTIVE_WAIT_MS),
+                        ),
+                    ]);
                 host.assertCurrent(target);
                 const invoke = async () => {
                     const config = state();
@@ -1309,10 +1340,8 @@ export function createAutomationService({
                     }
                     if (!recovery && remote && !inSync())
                         throw automationError("stale-tab");
-                    if (config.mode !== "manual") {
-                        config.paused = true;
-                        config.reason = "manual-operation";
-                    }
+                    // 先确认没有待对账的记录，再改暂停态。反过来先写 paused，
+                    // 一旦这里抛出 recovery-required，就会留下一个假的暂停态。
                     if (
                         !recovery &&
                         config.journal &&
@@ -1321,6 +1350,10 @@ export function createAutomationService({
                         )
                     ) {
                         throw automationError("recovery-required");
+                    }
+                    if (config.mode !== "manual") {
+                        config.paused = true;
+                        config.reason = "manual-operation";
                     }
                     const previousJournal = config.journal;
                     const result = await action(target, { markSettling });

@@ -13,6 +13,8 @@ let runtime;
 let renderedKey = null;
 let formDirty = false;
 let savedTickTimer = null;
+// 恢复按钮的到点解锁轮询。只在「按钮可见且被忙压着」时跑，判定成功后即停。
+let recoverTickTimer = null;
 const byId = id => document.getElementById(`cc-automation-${id}`);
 
 function reasonText(code) {
@@ -259,6 +261,22 @@ function updateOptions() {
     if (byId("hide-row")) byId("hide-row").hidden = mode !== "auto-approve";
 }
 
+/**
+ * 「恢复并检查一批」是解锁入口，不能被「忙」永久关死。
+ * 真在跑的时候先压住，但锁超过阈值就必须放行，否则只能刷新页面。
+ * 压着的这段按秒复查，到点自动亮，不用用户再去别处戳一下。
+ */
+function syncRecoverState() {
+    const el = byId("recover");
+    if (!el) return;
+    clearTimeout(recoverTickTimer);
+    recoverTickTimer = null;
+    if (!runtime || el.hidden) return;
+    const stuckNow = runtime.busy ? runtime.stuck?.({ forAutoRelease: true }) : null;
+    el.disabled = !runtime.host.identity() || (runtime.busy && !stuckNow);
+    if (runtime.busy && !stuckNow) recoverTickTimer = setTimeout(syncRecoverState, 1000);
+}
+
 export function refreshAutomationUi(force = false) {
     if (!runtime || !byId("mode")) return;
     const config = runtime.state();
@@ -412,7 +430,7 @@ export function refreshAutomationUi(force = false) {
         !!config.pending ||
         !!unresolved;
     byId("recover").hidden = !unresolved;
-    byId("recover").disabled = runtime.busy;
+    syncRecoverState();
     byId("undo").disabled =
         !target || runtime.busy || config.journal?.phase !== "completed";
     byId("save").disabled =

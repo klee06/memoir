@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.13.4] - 2026-12-15
+
+### Fixed
+
+- 在设置里保存一次自动化参数后，整块自动总结会彻底停住：徽章一直显示「等待新增楼层」、下一批明明写着「可以开始」、进度条卡在半截，而「恢复并检查一批」按钮出现却点不动，只能刷新页面才能恢复。原因是保存设置走的是手动操作通道，它会先 `manualBusy = true`，然后 `if (active) await active` 等上一批任务退出，这一步没有任何超时。上一批的长请求在手机上常常不响应 `abort`，`active` 永远不结算，`manualBusy` 就再也回不来。`runtime.busy` 于是一直为真，恢复按钮被禁用，每次自动检查在第一行就被拦下并静默返回，状态冻结在 `waiting`。现在等待上限改成 3 秒（`MANUAL_ACTIVE_WAIT_MS`），超时后继续执行，冲突仍然由 Web Locks 与磁盘一致性校验拦住。
+- `stuck()` 判手动锁卡死时要求 `!active`，而 `active` 挂住恰恰是这次的病因，于是它永远返回 `null`，「释放」入口也不会出现。现在只看手动锁自己的时长，分三档不变（普通 45 秒 / 融合 5 分钟 / 收尾 20 秒）。
+- 恢复按钮的 `disabled` 直接绑定 `runtime.busy`，等于把解锁入口锁死在自己的锁里。现在改为：不忙时可点；忙但锁未超阈值时先压住，并按秒复查，到点自动变亮；点下去时如果判定确实卡死，会直接摘掉内存锁，不再去等那个不会结算的旧任务。
+
+### Changed
+
+- `manual()` 里「把别人设成暂停」的写入挪到 journal 校验之后。原来是先写 `paused = true; reason = "manual-operation"`，再检查有没有待对账记录并可能抛 `recovery-required`，抛错时暂停态已经写进去了，一次失败的保存会给后续留下一个假暂停。
+
+### Tests
+
+- 新增 `tests/automation-lock-recovery.test.mjs` 5 例：上一批永不结算时手动操作到 3 秒上限继续、`manualBusy` 卡住且 `active` 存在时能判定卡死、`recovery-required` 在暂停态写入之前、恢复按钮不再硬绑 `busy`、等待上限是具名常量。用例数 205 → 210。
+
 ## [2.13.3] - 2026-12-15
 
 ### Changed
