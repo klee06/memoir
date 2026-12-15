@@ -2,7 +2,7 @@ import { t } from "../i18n.js";
 import { notify } from "../utils.js";
 import { getSettings } from "../state/settings-store.js";
 import { getPromptProfileById, STYLE_PATCHES } from "../prompts/prompt-registry.js";
-import { automaticProviderReady, predictNextRange } from "../services/automation-policy.js";
+import { automaticProviderReady, predictNextRange, OUT_OF_RANGE_GRACE_MS } from "../services/automation-policy.js";
 import { getSummarizedRanges } from "../services/range-state-service.js";
 import { renderCurrentDraft } from "./draft-panel.js";
 import { refreshSegmentsPanel } from "./segments-panel.js";
@@ -29,6 +29,32 @@ function reasonText(code) {
  */
 /** 上一次记过的判定指纹，用来避免每次重绘都往控制台刷一行 */
 let lastJudgeKey = "";
+
+/**
+ * 越界容忍计时：同一个存档、同一个楼层数连续越界多久了。
+ * 楼层数一变就重新计时——那说明还在装载，不该报「记录比聊天长」。
+ * 窗口与 selectAutomaticRange 的 OUT_OF_RANGE_GRACE_MS 对齐：执行侧要等的，
+ * 展示侧不能第 0 秒就报警。
+ */
+let staleScope = "";
+let staleSince = 0;
+// 「下一批」这一行上次画的是哪一份存档。换聊天时不能沿用上一份的字，
+// 否则新聊天打开的最初几秒会显示别人的楼层号。
+let nextLineChatKey = "";
+// 5 秒静默不能只靠"下一次事件"来收尾：页面安静下来以后可能再也没有事件，
+// 提示就永远不出现。到点自己排一次重绘。
+let staleRepaintTimer = 0;
+// 上一次渲染时面板对应的是哪一份存档。用来识别"换聊天了"。
+let lastRenderChatKey = "";
+function waitedOutOfRangeMs(scope) {
+    const now = Date.now();
+    if (scope !== staleScope) {
+        staleScope = scope;
+        staleSince = now;
+        return 0;
+    }
+    return now - staleSince;
+}
 
 /**
  * 判定日志的拼装。空状态时 predicted 没有 startFloor/endFloor，
@@ -69,7 +95,7 @@ function blockNote(skip) {
     return key ? t(key) : "";
 }
 
-function renderNextLine(config, messages, ranges) {
+function renderNextLine(config, messages, ranges, outOfRangeWaitedMs = 0, chatKey = "") {
     const el = byId("next");
     if (!el) return;
     try {
@@ -83,6 +109,7 @@ function renderNextLine(config, messages, ranges) {
                 (range) => range?.changed || !range?.sourceHash,
             );
             if (blocked) {
+                nextLineChatKey = chatKey;
                 el.innerHTML = `<span class="cc-dash-note is-warn">${t("automation.nextChanged")}</span>`;
                 return;
             }
@@ -91,11 +118,16 @@ function renderNextLine(config, messages, ranges) {
         const size = manual
             ? Number(settings.defaultRangeSize) || 20
             : Number(config.batchSize);
-        const predicted = predictNextRange(messages, ranges, {
-            batchSize: size,
-            keepRecent: manual ? 1 : Number(config.keepRecent),
-            skipZeroFloor: !!config.skipZeroFloor,
-        });
+        const predicted = predictNextRange(
+            messages,
+            ranges,
+            {
+                batchSize: size,
+                keepRecent: manual ? 1 : Number(config.keepRecent),
+                skipZeroFloor: !!config.skipZeroFloor,
+            },
+            { outOfRangeWaitedMs },
+        );
         const label = manual
             ? t("automation.nextManual")
             : t("automation.nextLabel");
@@ -121,12 +153,20 @@ function renderNextLine(config, messages, ranges) {
             manual &&
             (predicted.state === "ready" || predicted.state === "waiting")
         ) {
+            nextLineChatKey = chatKey;
             el.innerHTML = `${label} ${range} <span class="cc-dash-note">${t("automation.nextManualNote", {
                 size,
             })}</span>`;
             return;
         }
 
+        if (predicted.state !== "loading") {
+            if (staleRepaintTimer) {
+                clearTimeout(staleRepaintTimer);
+                staleRepaintTimer = 0;
+            }
+            nextLineChatKey = chatKey;
+        }
         switch (predicted.state) {
             case "ready": {
                 // 判据说"可以开始"，但实际执行可能正卡在某道门上（酒馆还在存盘、
@@ -152,10 +192,35 @@ function renderNextLine(config, messages, ranges) {
             case "complete":
                 el.textContent = t("automation.nextComplete");
                 return;
+            case "loading":
+                // 重载中 chat 可能只装了几层，这时的「越界」是加载没完成，不是数据对不上。
+                // 保持上一帧，连灰字都不画——加载只有一两秒，闪一行反而更吵。
+                // 例外：换了聊天就必须擦掉，否则新聊天会显示上一份存档的楼层号。
+                if (chatKey !== nextLineChatKey) el.textContent = "";
+                // 到点补一次重绘：静默期结束后得有人把「已记录至第 N 楼」画出来，
+                // 光等下一个事件，页面安静下来就永远不出现。
+                if (!staleRepaintTimer) {
+                    const left = Math.max(
+                        0,
+                        OUT_OF_RANGE_GRACE_MS - outOfRangeWaitedMs,
+                    );
+                    staleRepaintTimer = setTimeout(() => {
+                        staleRepaintTimer = 0;
+                        try {
+                            refreshAutomationUi();
+                        } catch {
+                            // 重绘失败不影响后续事件
+                        }
+                    }, left + 60);
+                }
+                return;
             case "stale":
-                // 已确认区间比当前聊天还长：多半是往回划/删楼，或重载只装了一半。
+                // 越界持续超过容忍窗口：记录确实比聊天长（删过楼、换了更短的存档）。
                 // 不显示「全部已完成」，否则用户看到的是「都对」，实际执行会报存档变了。
-                el.innerHTML = `<span class="cc-dash-note is-warn">${t("automation.nextStale")}</span>`;
+                // 数字取真实楼层，原因与做法各给一句，不替用户下结论。
+                el.innerHTML =
+                    `${t("automation.nextStale", { floor: predicted.recordedFloor })}` +
+                    `<span class="cc-dash-hint">${t("automation.nextStaleHint")}</span>`;
                 return;
             case "empty":
                 el.textContent = t("automation.nextEmpty");
@@ -227,15 +292,19 @@ export function mountAutomationUi(service) {
                     skipZeroFloor: !!runtime.state().skipZeroFloor,
                 },
             );
-            const range =
-                predicted.startFloor !== undefined
-                    ? `${predicted.startFloor}–${predicted.endFloor}`
-                    : "";
+            // 越界（stale）和装载中（loading）都没有 下一批，不能顺口说「全部楼层已总结」
+            const hasRange =
+                Number.isFinite(predicted.startFloor) &&
+                Number.isFinite(predicted.endFloor);
             notify(
                 "success",
-                range
-                    ? t("toast.automationSaved", { range })
-                    : t("toast.automationSavedAll"),
+                hasRange
+                    ? t("toast.automationSaved", {
+                          range: `${predicted.startFloor}–${predicted.endFloor}`,
+                      })
+                    : predicted.state === "complete"
+                      ? t("toast.automationSavedAll")
+                      : t("toast.automationSavedOnly"),
             );
 
             if (button) {
@@ -399,16 +468,37 @@ export function refreshAutomationUi(force = false) {
         runtime.host.context().chatMetadata?.extensions?.chat_compactor || {};
     const messages = runtime.host.context().chat || [];
     const ranges = store.approvedRanges || [];
+    // 换聊天时，进度条和总计都是上一份存档的数字，得先清掉再等新结果。
+    const chatKey = store.automation?.ownerChatKey || "";
+    const chatSwitched = chatKey !== lastRenderChatKey;
+    lastRenderChatKey = chatKey;
+    // 越界计时按「这份存档 + 这个楼层数」算：楼层数一变就重新计时，
+    // 装载中的越界不算数。
+    const waited = waitedOutOfRangeMs(`${chatKey}|${messages.length}`);
 
-    // 模式 chip：一眼看出现在按哪种模式、每批几楼在跑
+    // 模式 chip：一眼看出现在按哪种模式、一轮几楼。
+    // 半自动是手填区间，跑的是「设置 · 手动操作 · 默认一次几层」那个数，
+    // 跟自动模式的 batchSize/keepRecent 不是一回事，别把自动的参数抄过来。
     const chip = byId("chip");
     if (chip) {
-        chip.textContent = `${t(`automation.modeShort.${config.mode}`)} · ${t("automation.chipBatch", {
-            size: config.batchSize,
-            keep: config.keepRecent,
-        })}`;
+        const manualSize = Number(getSettings().defaultRangeSize) || 20;
+        chip.textContent =
+            config.mode === "manual"
+                ? `${t("automation.modeShort.manual")} · ${t("automation.chipManualSize", {
+                      size: manualSize,
+                  })}`
+                : `${t(`automation.modeShort.${config.mode}`)} · ${t("automation.chipBatch", {
+                      size: config.batchSize,
+                      keep: config.keepRecent,
+                  })}`;
     }
-    renderNextLine(config, messages, ranges);
+    renderNextLine(
+        config,
+        messages,
+        ranges,
+        waited,
+        store.automation?.ownerChatKey || "",
+    );
 
     // 进度条：显示「这一批里攒到几楼」，比按 240 楼总量算出来的细线直观
     const totalFloors = messages.length;
@@ -416,50 +506,71 @@ export function refreshAutomationUi(force = false) {
         (sum, range) => sum + Math.max(0, range.end - range.start + 1),
         0,
     );
+    // 越界时 done 会大于 total（记录比聊天长），照旧相除会写出「237/231」这种
+    // 自相矛盾的数。此时只报聊天有多长，记录到哪由「下一批」那一行说。
     const note = byId("progress-note");
-    if (note) {
-        note.textContent = t("automation.progressNote", {
-            done: doneFloors,
-            total: totalFloors,
-        });
-    }
     const bar = byId("progress");
-    if (bar) {
-        let percent = 0;
-        let barState = "waiting";
-        try {
-            const manual = config.mode === "manual";
-            const size = manual
-                ? Number(getSettings().defaultRangeSize) || 20
-                : Number(config.batchSize);
-            const predicted = predictNextRange(messages, ranges, {
+    let predicted = null;
+    try {
+        const manual = config.mode === "manual";
+        const size = manual
+            ? Number(getSettings().defaultRangeSize) || 20
+            : Number(config.batchSize);
+        predicted = predictNextRange(
+            messages,
+            ranges,
+            {
                 batchSize: size,
                 keepRecent: manual ? 1 : Number(config.keepRecent),
                 skipZeroFloor: !!config.skipZeroFloor,
-            });
-            if (predicted.state === "ready") {
-                percent = 100;
-                barState = "ready";
-            } else if (predicted.state === "complete") {
-                percent = 100;
-                barState = "complete";
-            } else if (predicted.state === "stale") {
-                // 区间越界不是「做完了」，进度条别画满
-                percent = 0;
-                barState = "waiting";
-            } else if (predicted.state === "waiting") {
-                const span = Math.max(
-                    1,
-                    predicted.endFloor - predicted.startFloor + 1,
-                );
-                const missing = Math.max(0, Number(predicted.missing) || 0);
-                percent = Math.min(
-                    100,
-                    Math.max(0, Math.round(((span - missing) / span) * 100)),
-                );
-            }
-        } catch {
+            },
+            { outOfRangeWaitedMs: waited },
+        );
+    } catch {
+        predicted = null;
+    }
+    // 装载中不刷新这两处，保持上一帧，避免数字跳动；
+    // 但换聊天时必须先清空，否则新聊天会显示上一份存档的总计和满格进度条。
+    const loading = predicted?.state === "loading";
+    if (loading && chatSwitched) {
+        if (note) note.textContent = "";
+        if (bar) {
+            bar.style.width = "0%";
+            bar.dataset.state = "waiting";
+        }
+    }
+    if (note && !loading) {
+        note.textContent =
+            predicted?.state === "stale"
+                ? t("automation.progressCurrent", { total: totalFloors })
+                : t("automation.progressNote", {
+                      done: doneFloors,
+                      total: totalFloors,
+                  });
+    }
+    if (bar && !loading) {
+        let percent = 0;
+        let barState = "waiting";
+        if (predicted?.state === "ready") {
+            percent = 100;
+            barState = "ready";
+        } else if (predicted?.state === "complete") {
+            percent = 100;
+            barState = "complete";
+        } else if (predicted?.state === "stale") {
+            // 区间越界不是「做完了」，进度条别画满
             percent = 0;
+            barState = "waiting";
+        } else if (predicted?.state === "waiting") {
+            const span = Math.max(
+                1,
+                predicted.endFloor - predicted.startFloor + 1,
+            );
+            const missing = Math.max(0, Number(predicted.missing) || 0);
+            percent = Math.min(
+                100,
+                Math.max(0, Math.round(((span - missing) / span) * 100)),
+            );
         }
         bar.style.width = `${percent}%`;
         // 满格分「凑齐待发」和「这批已完成」两种，颜色一亮一灰，不会都读成已总结

@@ -163,6 +163,18 @@ function registerEventHandlers() {
         // 等状态稳定后主动问一次——forceCheck 自带 20 秒等待窗口和清灰逻辑，
         // 比在这里再写一套判断稳。manual 模式它内部会跳过。
         setTimeout(() => forceCheck(), 1200);
+
+        // 半自动不走 forceCheck 的 run()，而大存档（25MB 级）在 CHAT_CHANGED 时
+        // 消息还没到齐，首帧读到 0 楼就再也没人重绘，面板会一直挂着「总计 0/0 楼」。
+        // 这里补两次晚到的重绘；读到消息才画，仍为 0 就交给下一次。
+        for (const delay of [2500, 6000]) {
+            setTimeout(() => {
+                if (getChatMessages().length === 0) {
+                    return;
+                }
+                refreshAutomationUi();
+            }, delay);
+        }
     });
 
     // 🚨 终极唤醒：楼层有任何增删改就检查一次。

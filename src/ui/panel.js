@@ -378,7 +378,7 @@ function settingsPage() {
                     <button id="cc-automation-save" class="cc-btn cc-btn-accent" style="width: 100%;">${t("automation.save")}</button>
                 </div>
             </div>
-        </div> <!-- 👈 这个 </div> 极其关键！它必须关掉外层自动化卡片！ -->
+        </div> <!-- 👈 这一行极其关键：它关掉外层自动化卡片，别删 -->
     <div class="cc-group cc-group-collapsed" data-cc-group="basic">
         <button type="button" class="cc-group-head" aria-expanded="false"><span class="cc-group-name">${t("settings.groupBasic")}</span><i class="fa-solid fa-chevron-down cc-group-chevron"></i></button>
         <div class="cc-group-body">
@@ -1750,6 +1750,9 @@ const CSS = `
 .cc-dash-range{font-weight:700;font-variant-numeric:tabular-nums;color:var(--cc-accent)}
 .cc-dash-note{color:var(--cc-dim)}
 .cc-dash-note.is-warn{color:#c9973f}
+/* 「记录比聊天长」的补充说明：独立一行、比主句小一号、dim 色。
+   和主句同字号会让两句话抢同一层视线，用户读不出哪句是结论。 */
+.cc-dash-hint{display:block;margin-top:2px;font-size:.9em;line-height:1.5;color:var(--cc-dim)}
 /* 满格那一句要比"还差几楼"更重：浅底胶囊、字重回到 500、字号不动。
    字号一直是 0.88em，显大的是字重和内距撑出来的体积。 */
 .cc-dash-ready{display:inline-block;padding:0 4px;border-radius:5px;background:color-mix(in srgb,var(--cc-accent) 10%,transparent);color:color-mix(in srgb,var(--cc-accent) 84%,#000);font-weight:500}

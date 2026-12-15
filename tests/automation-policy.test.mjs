@@ -59,7 +59,20 @@ test("预测不再把越界区间钳成「已完成」，而是如实说 stale",
     // 以前 predict 把区间钳到聊天末尾 → coverage 全真 → 面板显示「全部楼层已总结」，
     // 而 selectAutomaticRange 等 5 秒后抛 source-changed 暂停：两个函数结论相反。
     const partial = messages(5);
-    assert.equal(predictNextRange(partial, approved, config).state, "stale");
+    // 重载中 chat 只装了几层：窗口内不算越界，面板保持上一帧（loading）
+    assert.equal(predictNextRange(partial, approved, config).state, "loading");
+    assert.equal(
+        predictNextRange(partial, approved, config, { outOfRangeWaitedMs: 1200 }).state,
+        "loading",
+        "容忍窗口内不能报警",
+    );
+    // 超过窗口才如实说 stale，并带上真实楼层号给文案用
+    const staleNow = predictNextRange(partial, approved, config, {
+        outOfRangeWaitedMs: OUT_OF_RANGE_GRACE_MS,
+    });
+    assert.equal(staleNow.state, "stale");
+    assert.equal(staleNow.recordedFloor, 19, "记录到第 19 楼（0-19 区间的尾）");
+    assert.equal(staleNow.total, 5, "当前聊天只有 5 层");
     assert.equal(
         selectAutomaticRange(partial, approved, config, undefined, { outOfRangeWaitedMs: OUT_OF_RANGE_GRACE_MS }).reason,
         "source-changed",
