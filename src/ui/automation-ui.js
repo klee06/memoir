@@ -30,6 +30,26 @@ function reasonText(code) {
 /** 上一次记过的判定指纹，用来避免每次重绘都往控制台刷一行 */
 let lastJudgeKey = "";
 
+/**
+ * 判定日志的拼装。空状态时 predicted 没有 startFloor/endFloor，
+ * 直接拼字符串会写出 undefined-undefined，这里统一成 "-"。
+ * 抽成纯函数是为了能单测，顺便让 renderNextLine 短一点。
+ */
+export function formatJudgeLine(predicted, context = {}) {
+    const number = (value) => (Number.isFinite(value) ? value : "-");
+    const start = predicted?.startFloor;
+    const end = predicted?.endFloor;
+    const range =
+        Number.isFinite(start) && Number.isFinite(end) ? `${start}-${end}` : "-";
+    return (
+        `【Memoir】judge total=${number(context.total)} ` +
+        `next=${predicted?.state || "-"} range=${range} ` +
+        `missing=${number(predicted?.missing)} ` +
+        `batch=${number(context.size)} keep=${number(context.keep)} ` +
+        `mode=${context.mode || "-"}`
+    );
+}
+
 /** 执行被拦住的原因文案，只认最近一分钟内的，免得旧原因挂着误导人 */
 const BLOCK_TEXT = {
     "host-busy": "automation.block.hostBusy",
@@ -82,17 +102,17 @@ function renderNextLine(config, messages, ranges) {
         const range = `<span class="cc-dash-range">${predicted.startFloor}–${predicted.endFloor}</span>`;
 
         // 判定只在结果变化时记一行，别每次重绘都刷
-        const judgeKey = `${predicted.state}|${predicted.missing ?? ""}|${predicted.startFloor}|${predicted.endFloor}|${size}/${
-            manual ? 1 : Number(config.keepRecent)
-        }`;
+        const keep = manual ? 1 : Number(config.keepRecent);
+        const judgeKey = `${predicted.state}|${predicted.missing ?? ""}|${predicted.startFloor}|${predicted.endFloor}|${size}/${keep}`;
         if (judgeKey !== lastJudgeKey) {
             lastJudgeKey = judgeKey;
             console.info(
-                `【Memoir】judge total=${messages.length} next=${predicted.state} ` +
-                    `range=${predicted.startFloor}-${predicted.endFloor} ` +
-                    `missing=${predicted.missing ?? "-"} batch=${size} keep=${
-                        manual ? 1 : Number(config.keepRecent)
-                    } mode=${manual ? "manual" : config.mode}`,
+                formatJudgeLine(predicted, {
+                    total: messages.length,
+                    size,
+                    keep,
+                    mode: manual ? "manual" : config.mode,
+                }),
             );
         }
 

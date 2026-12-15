@@ -506,7 +506,7 @@
   "settings.requestLogFilterFocus": "plugin and errors",
   "settings.requestLogFilterAll": "everything",
   "settings.requestLogPrivacy": "\"everything\" includes chat text printed by SillyTavern and other extensions. Check before sharing.",
-  "settings.requestLogStats": "showing {shown} of {total} · {errors} errors",
+  "settings.requestLogStats": "showing {shown} of {total} · {errors} errors · the rest is plain logging from other extensions",
   "settings.requestLogFiltered": "nothing from the plugin or any error here, try \"everything\".",
   "settings.diagnosticsCopy": "Copy diagnostics",
   "settings.diagnosticsCopied": "Copied, paste it as is",

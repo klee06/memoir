@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.15.1] - 2026-12-15
+
+### Fixed
+
+- **错误行只剩 `Error: {}`。** `message` / `stack` / `name` 都是不可枚举属性，走 `JSON.stringify` 只能得到空对象，等于在最需要信息的时候什么都没记。现在错误对象单独摊开：`Name: message` 加栈的前两帧，每帧截 120 字，整行控制在缓冲上限内。`DOMException` 一并处理，没栈的错误只给类型和消息，自引用的错误对象不会打转。
+- **判定日志写着 `range=undefined-undefined`。** 没进聊天时判定是 `empty`，`startFloor` / `endFloor` 根本不存在，模板字符串把它们转成了字面量 `undefined`。现在统一成 `-`，并且判定日志抽成 `formatJudgeLine()`，纯函数可测，`renderNextLine` 顺带短了一点。
+- **请求行没有日期，跨天排不出先后。** 请求日志是全局持久化的，天然会跨天混排。现在先看这 8 条是不是同一天：跨了就每条带 `MM-DD HH:MM:SS`，同一天保持 `HH:MM:SS`。面板里的请求行不动，那里看的是「刚才那次」，日期是冗余。
+- 统计行补一句「其余是其他扩展的普通日志」，避免「共 21 条怎么只显示 3 条」的误会。
+
+### Tests
+
+- 新增 `tests/diagnostics-format.test.mjs` 12 例：错误对象展开、无栈、自定义名字、栈只取两帧、自引用不抛错、`DOMException`、判定空状态写 `-`、0 楼不被当成缺失、请求时间带不带日期、跨天与同日、空列表。
+- 全量 34 个文件 249 例全绿；i18n 引用 key 432 条，中英缺失 0、多余 0。
+
 ## [2.15.0] - 2026-12-15
 
 ### Added

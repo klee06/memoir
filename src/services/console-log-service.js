@@ -46,6 +46,49 @@ function clip(text) {
     return value.length > TEXT_MAX ? `${value.slice(0, TEXT_MAX)}…` : value;
 }
 
+/**
+ * 错误对象要单独摊开：message / stack 都是不可枚举属性，
+ * 走 JSON.stringify 只会得到 `{}`，等于什么都没记。
+ * 栈只取前 2 行，每条压到 120 字，整行控制在 300 字以内。
+ */
+function isErrorLike(value) {
+    if (!value || typeof value !== "object") return false;
+    try {
+        const tag = Object.prototype.toString.call(value);
+        return tag === "[object Error]" || tag === "[object DOMException]";
+    } catch {
+        return false;
+    }
+}
+
+function describeError(error) {
+    let name = "Error";
+    let message = "";
+    try {
+        name = String(error.name || "Error");
+        message = String(error.message ?? "").trim();
+    } catch {
+        return `${name}: [unreadable]`;
+    }
+    const head = message ? `${name}: ${message}` : name;
+    let stack = "";
+    try {
+        stack = typeof error.stack === "string" ? error.stack : "";
+    } catch {
+        stack = "";
+    }
+    if (!stack) return head.slice(0, TEXT_MAX);
+    const frames = stack
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean)
+        // 首行通常是 "Name: message"，前面已经输出了
+        .filter((line) => !line.startsWith(head) && line !== name)
+        .slice(0, 2)
+        .map((line) => (line.length > 120 ? `${line.slice(0, 120)}…` : line));
+    return frames.length ? `${head} | ${frames.join(" | ")}` : head;
+}
+
 /** 把任意一个 console 参数变成一行可读文本，循环引用不炸 */
 export function describe(value) {
     if (value === null) return "null";
@@ -56,6 +99,8 @@ export function describe(value) {
         return String(value);
     if (type === "function") return `[function ${value.name || "anonymous"}]`;
     if (type === "symbol") return value.toString();
+    // 放在 JSON 之前：错误对象没必要白跑一次序列化
+    if (isErrorLike(value)) return describeError(value);
     try {
         const seen = new WeakSet();
         const text = JSON.stringify(value, (key, item) => {

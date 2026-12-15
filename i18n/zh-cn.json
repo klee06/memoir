@@ -506,7 +506,7 @@
   "settings.requestLogFilterFocus": "仅插件与错误",
   "settings.requestLogFilterAll": "全部原文",
   "settings.requestLogPrivacy": "「全部原文」会带上酒馆和其他插件打印的聊天内容，转发前先看一眼。",
-  "settings.requestLogStats": "显示 {shown} 条 / 共 {total} 条 · 其中 {errors} 条错误",
+  "settings.requestLogStats": "显示 {shown} 条 / 共 {total} 条 · {errors} 条错误 · 其余是其他扩展的普通日志",
   "settings.requestLogFiltered": "这一段里没有插件打点或错误，切到「全部原文」看看。",
   "settings.diagnosticsCopy": "复制诊断",
   "settings.diagnosticsCopied": "已复制，直接发出去就行",

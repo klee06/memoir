@@ -95,21 +95,43 @@ export function clearRequestLog() {
     persist();
 }
 
+function pad(value) {
+    return String(value).padStart(2, "0");
+}
+
+/**
+ * 一条请求的时间。跨天时带 MM-DD，否则只给时分秒——
+ * 同一份日志里混着昨天和今天的记录时，光看 01:44 排不出先后。
+ */
+export function formatRequestTime(ms, { withDate = false } = {}) {
+    const date = new Date(Number(ms));
+    if (!Number.isFinite(date.getTime()))
+        return withDate ? "--/-- --:--:--" : "--:--:--";
+    const time = `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+    return withDate
+        ? `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${time}`
+        : time;
+}
+
+function dayKey(ms) {
+    const date = new Date(Number(ms));
+    if (!Number.isFinite(date.getTime())) return "invalid";
+    return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+}
+
 /** 给"复制"按钮用的纯文本，行数 ≤ 8，粘给谁都好读 */
-export function formatRequestLog() {
-    const list = load();
+export function formatRequestLog(source) {
+    const list = Array.isArray(source) ? source : load();
     if (!list.length) return "";
+    // 只有跨天才加日期，同一天加日期只是噪声
+    const withDate = new Set(list.map((item) => dayKey(item.t))).size > 1;
     return list
         .map((item) => {
-            const time = new Date(item.t);
-            const hh = String(time.getHours()).padStart(2, "0");
-            const mm = String(time.getMinutes()).padStart(2, "0");
-            const ss = String(time.getSeconds()).padStart(2, "0");
             const state = item.ok
                 ? "ok"
                 : `失败${item.code ? ` ${item.code}` : ""}`;
             const parts = [
-                `${hh}:${mm}:${ss}`,
+                formatRequestTime(item.t, { withDate }),
                 requestKindLabel(item.kind),
                 `${(item.ms / 1000).toFixed(1)}s`,
             ];
