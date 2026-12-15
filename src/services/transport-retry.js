@@ -39,7 +39,12 @@ export function classifyTransportError(error) {
         return { retryable: false, reason: "upstream" };
     }
 
-    if (code === "timeout") return { retryable: true, reason: "timeout" };
+    // 🚨 超时不重试。
+    // 这个码的来历是「跑满 120 秒一个字都没吐」，不是「几秒内被拒」。
+    // 再给一次机会等于再等 120 秒，而且它撞上生成层 240 秒的总预算——
+    // 首试已经吃掉一半，重试注定在 118 秒处被总预算掐断，白等还可能换来一次暂停。
+    // 真正值得重试的是 429 / 5xx / 网络瞬断：它们通常几秒内就失败，238 秒余量够用。
+    if (code === "timeout") return { retryable: false, reason: "timeout" };
     if (code === "relay-empty") return { retryable: true, reason: "relay-empty" };
     if (code === "relay-http") {
         return {

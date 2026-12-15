@@ -153,7 +153,11 @@ test("没被取消的失败照常报出来，不许一起吞掉", async () => {
     });
     await f.service.run();
     assert.ok(f.config.lastError, "正常失败的记录必须保留");
-    assert.equal(f.config.paused, true, "正常失败仍然暂停，等用户处理");
+    // 接口类失败第一次只留痕、回等待（2.15.10），第二次才停
+    assert.equal(f.config.paused, false, "第一次先不停");
+    assert.equal(f.config.status, "waiting");
+    await f.service.run();
+    assert.equal(f.config.paused, true, "连续第二次才停，等用户处理");
 });
 
 test("进度条满格时不再画右侧白线", () => {

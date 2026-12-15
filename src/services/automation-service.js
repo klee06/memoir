@@ -141,6 +141,29 @@ async function verifyApprovedSources(store, messages) {
  * "自动操作失败"），把真正原因吃掉了。
  */
 /**
+ * 这次失败是不是「接口抖了一下」，值得再给一次机会。
+ *
+ * 只有它才走「连续两次才暂停」。其余都是确定性失败——原文被改、设置被改、
+ * 注入不可用、配置不全、锁冲突——重试一百次结果一样，必须立刻停并且
+ * 把原因说清楚，否则用户看到的是一句含糊的「等下次再试」，问题永远不暴露。
+ */
+function isTransientGenerationFailure(code, error) {
+    if (
+        code === "timeout" ||
+        code === "generation-failed" ||
+        code === "empty-response" ||
+        code === "relay-empty"
+    ) {
+        return true;
+    }
+    if (code === "relay-http") {
+        const status = Number(error?.status) || 0;
+        return status === 429 || status >= 500;
+    }
+    return false;
+}
+
+/**
  * 内容指纹：只比正文、区间（剥掉 changed/updatedAt 等显示标记）、基准。
  * 不能用 summarySnapshot 直接比 —— 进了聊天页会重算 changed，
  * 盘上还是旧标记，于是"第一次点什么都报不同步"。
@@ -881,6 +904,11 @@ export function createAutomationService({
     // 又要先过 paused 这道门，等于自锁）。
     let retryTimer = null;
     let retryCount = 0;
+    // 生成类失败的连续次数（接口报错 / 断流 / 空回 / 超时）。
+    // 一次上游抽风不该把整条自动化停住：第一次只留痕、回等待，下一次楼层
+    // 变化会自然再试；连续第二次才认定「接口真的不行」，暂停并弹窗。
+    // 任何一次成功都清零，换聊天也清零（见 chatChanged）。
+    let generationFailures = 0;
     // 「已确认区间暂时落在聊天长度之外」从什么时候开始算。
     // 刷新页面、切主题、改一条正则都会让酒馆重载聊天，重载中是拿不到完整楼层的；
     // 这里记下第一次撞见越界的时刻，交给 selectAutomaticRange 判断该等还是该报错。
@@ -1118,6 +1146,10 @@ export function createAutomationService({
                         }
                     },
                 });
+                // 这一批真的生成出来了，连续失败计数清零。
+                // 放在 processRange 之后而不是对账清零的位置：对账成功但生成失败
+                // 这才叫「连续失败」，读盘重试的 retryCount 是另一件事。
+                generationFailures = 0;
             });
         } catch (error) {
             // 被主动作废的执行：切聊天 / 手动操作 / 释放内存锁都会 epoch++。
@@ -1230,10 +1262,11 @@ export function createAutomationService({
                     return;
                 }
 
-                config.paused = true;
-                config.reason = failureCode;
-                config.status = "paused";
-                // 👇 小熊猫的通知代码！
+                // 生成类失败：一次上游抽风不该把整条自动化停住。
+                // 第一次只留痕、回等待，下一次楼层变化会自然再试；
+                // 连续第二次才认定「接口真的不行」，暂停并弹窗。
+                // 注意只对非取消累加：用户主动取消不是「接口失败」，
+                // 它走上面那条 return，不该消耗这一次机会。
                 if (!aborted) {
                     const errCode =
                         error.status ||
@@ -1250,9 +1283,34 @@ export function createAutomationService({
                         message: String(errMsg),
                         at: Date.now(),
                     };
+                    if (isTransientGenerationFailure(failureCode, error)) {
+                        generationFailures += 1;
+                        if (generationFailures < 2) {
+                            config.paused = false;
+                            config.status = config.pending
+                                ? "awaiting-review"
+                                : "waiting";
+                            config.reason = "";
+                            notify();
+                            console.warn(
+                                `【Memoir】生成失败（${failureCode}）第 ${generationFailures} 次，不暂停，等下次楼层变化再试`,
+                            );
+                            return;
+                        }
+                    } else {
+                        // 确定性失败：立刻停，但别把上一次接口抖动的账留到下次
+                        generationFailures = 0;
+                    }
+                }
+
+                config.paused = true;
+                config.reason = failureCode;
+                config.status = "paused";
+                // 👇 小熊猫的通知代码！
+                if (!aborted) {
                     notifySummaryStatus("failed", {
-                        reason: errMsg,
-                        code: errCode,
+                        reason: config.lastError.message,
+                        code: config.lastError.code,
                     });
                 }
                 // 只有"真的生成了但没确认"这种情况才值得再对一次账。
@@ -1447,10 +1505,17 @@ export function createAutomationService({
             lastTrigger = "";
             // 换聊天等于换一套楼层，上一页的越界计时不能带过来
             clearOutOfRangeWait();
+            // 换聊天也换了一份接口运气，上一份聊天的连续失败不该算到这一份头上
+            generationFailures = 0;
             notify();
         },
         dispose() {
             cancel();
+        },
+        // 用户手动点「恢复」= 再给接口一次机会。计数不归零的话，
+        // 恢复之后第一次失败就立刻又停下，等于恢复没起作用。
+        resetGenerationFailures() {
+            generationFailures = 0;
         },
         async manual(
             action,

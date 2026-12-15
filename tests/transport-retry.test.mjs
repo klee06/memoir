@@ -13,9 +13,10 @@ function makeError({ name, code, status, message } = {}) {
     return error;
 }
 
-test("超时算可重试", () => {
+test("超时不重试：120 秒零输出已经是判决，不是抖动", () => {
     const error = makeError({ code: "timeout", message: "总结接口超过 120 秒没有响应" });
-    assert.equal(classifyTransportError(error).retryable, true);
+    assert.equal(classifyTransportError(error).retryable, false);
+    assert.equal(classifyTransportError(error).reason, "timeout");
 });
 
 test("429 和 5xx 算可重试", () => {
@@ -82,7 +83,7 @@ test("可重试时正好请求两次，attempt 依次是 1、2", async () => {
     const result = await withTransportRetry(
         async (attempt) => {
             attempts.push(attempt);
-            if (attempt === 1) throw makeError({ code: "timeout" });
+            if (attempt === 1) throw makeError({ code: "relay-empty" });
             return "ok";
         },
         { delayMs: 0 },
@@ -114,11 +115,11 @@ test("重试也失败就抛第二次的错，不再往下试", async () => {
             withTransportRetry(
                 async (attempt) => {
                     attempts.push(attempt);
-                    throw makeError({ code: "timeout", message: `第 ${attempt} 次超时` });
+                    throw makeError({ code: "relay-http", status: 503, message: `第 ${attempt} 次 503` });
                 },
                 { delayMs: 0 },
             ),
-        /第 2 次超时/,
+        /第 2 次 503/,
     );
     assert.deepEqual(attempts, [1, 2]);
 });
@@ -132,7 +133,7 @@ test("已经中止的 signal 不会再发第二次", async () => {
             withTransportRetry(
                 async (attempt) => {
                     attempts.push(attempt);
-                    throw makeError({ code: "timeout" });
+                    throw makeError({ code: "relay-empty" });
                 },
                 { delayMs: 0, signal: controller.signal },
             ),
@@ -147,7 +148,7 @@ test("等待期间被中止，立刻放弃且不再请求", async () => {
     const run = withTransportRetry(
         async (attempt) => {
             attempts.push(attempt);
-            throw makeError({ code: "timeout" });
+            throw makeError({ code: "relay-empty" });
         },
         { delayMs: 5000, signal: controller.signal },
     );

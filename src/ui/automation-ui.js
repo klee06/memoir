@@ -261,6 +261,9 @@ export function mountAutomationUi(service) {
         });
     });
     action("resume", async () => {
+        // 用户点恢复，就是「再信接口一次」：连续失败计数要一起归零，
+        // 否则恢复后第一下失败就又停，等于白点。
+        runtime.resetGenerationFailures?.();
         await runtime.manual(async target => {
             Object.assign(runtime.state(), { paused: false, reason: "", status: "waiting" });
             await runtime.actions.saveState(target);

@@ -413,6 +413,49 @@ test("read failures give up after one retry without pausing", async () => {
     assert.ok(f.state.lastError?.message, "提示文案不应为空");
 });
 
+test("一次生成失败不暂停，连续第二次才停", async () => {
+    const failing = async () => {
+        throw Object.assign(new Error("Custom provider failed: 502 Bad Gateway"), {
+            status: 502,
+        });
+    };
+    const f = await fixture({ generate: failing });
+    const runtime = service(f);
+
+    await runtime.run();
+    // 一次上游抽风不该把整条自动化停住：只留痕，回等待
+    assert.equal(f.state.paused, false);
+    assert.equal(f.state.status, "waiting");
+    assert.equal(f.state.lastError?.code, "502");
+
+    await runtime.run();
+    // 连续第二次才认定「接口真的不行」
+    assert.equal(f.state.paused, true);
+    assert.equal(f.state.status, "paused");
+    runtime.cancel();
+});
+
+test("点恢复会把连续失败计数一起清零", async () => {
+    const failing = async () => {
+        throw Object.assign(new Error("boom"), { status: 502 });
+    };
+    const f = await fixture({ generate: failing });
+    const runtime = service(f);
+
+    await runtime.run();
+    await runtime.run();
+    assert.equal(f.state.paused, true);
+
+    // 恢复 = 再给接口一次机会，第一下失败不该立刻又停下
+    runtime.resetGenerationFailures();
+    f.state.paused = false;
+    f.state.status = "waiting";
+    f.state.reason = "";
+    await runtime.run();
+    assert.equal(f.state.paused, false);
+    runtime.cancel();
+});
+
 test("an aborted request returns to waiting instead of pausing", async () => {
     const f = await fixture({
         generate: async () => {

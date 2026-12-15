@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.15.10] - 2026-12-16
+
+### Fixed
+
+- **一次上游抽风不再停掉整条自动化。** 之前任何生成类失败都立刻 `paused = true`，接口抖一下就要手动点恢复。现在按「连续」计：第一次只写 `lastError`、回等待，下一次楼层变化自然再试；连续第二次才认定接口真的不行，暂停并弹窗。任何一批生成成功、或者换聊天、或者用户点恢复，计数立刻清零。
+- **超时不再触发传输层重试。** 这个码的含义是「跑满 120 秒一个字没吐」，不是「几秒内被拒」。原来的重试注定白跑——首试吃光 120 秒，生成层总预算 240 秒只剩一半，重试永远在 118 秒处被 `onTimeout` 掐断，还可能换来一次暂停。真实案例：05:20:15 开始，05:22:15 首试超时，05:22:17 重试，05:24:15 总预算到点、请求被 abort，界面变成「已暂停」。现在超时直接报错，120 秒封顶。
+- 429 / 5xx / 网络瞬断仍然重试一次——它们通常几秒内就失败，240 秒预算里的余量够用。
+
+### Changed
+
+- 新增 `isTransientGenerationFailure()`：只有 `timeout`、`generation-failed`、`empty-response`、`relay-empty`、`relay-http` 的 429/5xx 才走「连续两次」；原文被改（`source-changed`）、设置被改（`settings-changed`）、注入不可用（`injection-disabled`）这类确定性失败仍然立刻停下并说清原因——它们重试一百次结果一样，糊成「等下次再试」反而藏住问题。
+- `resetGenerationFailures()` 公开给 UI，「恢复」按钮点击时一并清零。不归零的话，恢复之后第一下失败就立刻又停，等于恢复没起作用。
+
+### Tests
+
+- `transport-retry.test.mjs`：`超时算可重试` 改为 `超时不重试`；三条依赖超时可重试的用例改用 `relay-empty` / `relay-http 503`。
+- `automation-integration.test.mjs` 新增 2 例：一次失败不暂停 / 连续第二次才停；点恢复后计数清零。
+- `automation-lock-recovery.test.mjs` 改为断言「第一次不停、第二次停」，保留「失败必须留痕」的原意。
+- 全量 37 文件 279 例。
+
 ## [2.15.9] - 2026-12-16
 
 ### Fixed
