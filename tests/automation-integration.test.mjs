@@ -26,9 +26,9 @@ globalThis.document = {
     createElement: () => stubElement(),
 };
 
-function service(f) {
+function service(f, extra = {}) {
     return createAutomationService({ host: f.host, getStore: () => f.store, getSettings: () => f.settings,
-        processRange: f.actions.processRange, actions: f.actions });
+        processRange: f.actions.processRange, actions: f.actions, ...extra });
 }
 test("full automatic chain persists once; subsequent triggers do not summarize covered history", async () => {
     const f = await fixture();
@@ -101,10 +101,15 @@ test("two tabs cannot run the same request and stale tab cannot overwrite adopti
     const stale = createAutomationService({ host: f.host, getStore: () => staleStore, getSettings: () => f.settings,
         processRange: async () => { calls++; } });
     const first = service(f).run(); await started;
-    await stale.run(); assert.equal(stale.state().reason, "another-tab");
+    // 锁在别处：不暂停、不报错，回等待等下次触发
+    await stale.run();
+    assert.equal(stale.state().paused, false);
+    assert.equal(stale.state().status, "waiting");
     release(); await first;
     stale.state().paused = false; await stale.run();
-    assert.equal(stale.state().reason, "stale-tab");
+    // 盘上还是旧的这一份，对不上：同样只回等待，不停自动化
+    assert.equal(stale.state().paused, false);
+    assert.equal(stale.state().status, "waiting");
     assert.equal(calls, 1);
     assert.equal(f.disk().store.approvedRanges.length, 1);
 });
@@ -219,7 +224,7 @@ for (const delay of [350, 1000, 3000]) {
     });
 }
 
-test("a genuine saved conflict still pauses without saving or generating", async () => {
+test("a genuine saved conflict returns to waiting without saving or generating", async () => {
     let calls = 0;
     const f = await fixture({ generate: async () => { calls++; throw new Error("must not generate"); } });
     const readFresh = f.host.readFresh;
@@ -228,9 +233,13 @@ test("a genuine saved conflict still pauses without saving or generating", async
         saved.messages[0].mes = "a different page edited this message";
         return saved;
     };
+    // 对账对不上不等于总结失败：回等待，等酒馆把内存写完，下一次触发自然会过。
+    // 以前在这里暂停，而暂停之后只有 execute() 能解除、进 execute() 又要先过暂停，
+    // 一次偶发的对账不一致就会把自动化永久停掉。
     await service(f).run();
-    assert.equal(f.state.reason, "stale-tab");
-    assert.equal(f.state.paused, true);
+    assert.equal(f.state.reason, "");
+    assert.equal(f.state.paused, false);
+    assert.equal(f.state.status, "waiting");
     assert.equal(calls, 0);
     assert.deepEqual(f.events, []);
 });
@@ -341,7 +350,7 @@ test("cancelling during adoption leaves a recoverable transaction, never repeats
     assert.equal(f.store.approvedRanges.length, 1);
 });
 
-test("read timeout pauses under its own reason and skips the closing re-read", async () => {
+test("read timeout returns to waiting instead of pausing, and skips the closing re-read", async () => {
     const f = await fixture();
     const reads = [];
     const failRead = async (target) => {
@@ -351,12 +360,57 @@ test("read timeout pauses under its own reason and skips the closing re-read", a
     // 对账与收尾核对都要能抛，才能验证"超时之后不再二次读"。
     f.host.readFresh = failRead;
     f.host.read = failRead;
-    await service(f).run();
-    assert.equal(f.state.paused, true);
-    assert.equal(f.state.reason, "read-timeout");
-    // 跳过名单缺少 read-timeout 时，收尾核对会再读整份存档、再超时一次，
-    // 并把 reason 覆盖成别的东西。
+    // retryDelays 传空数组 = 不排重试，直接走"预算用完"那条路径。
+    // 读盘失败不该暂停：它是"这一次没法对账"，不是总结失败。
+    // 以前 paused=true 之后只有 execute() 能清，而进 execute() 又要先过 paused，
+    // 等于自锁，只能由用户手点恢复。
+    await service(f, { retryDelays: [] }).run();
+    assert.equal(f.state.paused, false);
+    assert.equal(f.state.status, "waiting");
+    assert.equal(f.state.reason, "");
+    // 跳过名单缺少 read-timeout 时，收尾核对会再读整份存档、再超时一次。
     assert.equal(reads.length, 1);
+});
+
+test("a transient read failure retries quietly and never pauses", async () => {
+    const f = await fixture();
+    let calls = 0;
+    const flaky = async (target) => {
+        calls += 1;
+        if (calls === 1) {
+            throw Object.assign(new Error("read-failed"), { code: "read-failed" });
+        }
+        return { store: structuredClone(f.store), messages: structuredClone(f.chat) };
+    };
+    f.host.readFresh = flaky;
+    f.host.read = flaky;
+    const runtime = service(f, { retryDelays: [1] });
+    await runtime.run();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    runtime.cancel();
+    assert.equal(f.state.paused, false, "读盘失败一次不该把自动化停掉");
+    assert.ok(calls >= 2, "应当在 1 毫秒后静默重试一次");
+});
+
+test("read failures give up after one retry without pausing", async () => {
+    const f = await fixture();
+    let calls = 0;
+    const failRead = async () => {
+        calls += 1;
+        throw Object.assign(new Error("read-timeout"), { code: "read-timeout" });
+    };
+    f.host.readFresh = failRead;
+    f.host.read = failRead;
+    const runtime = service(f, { retryDelays: [1] });
+    await runtime.run();
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    runtime.cancel();
+    assert.equal(f.state.paused, false);
+    assert.equal(f.state.status, "waiting");
+    assert.ok(calls >= 2, "1 次首跑 + 至少 1 次重试");
+    // 放弃时要留痕：手机上翻不到控制台，一句提示都不给就成了静默失效
+    assert.equal(f.state.lastError?.code, "read-timeout");
+    assert.ok(f.state.lastError?.message, "提示文案不应为空");
 });
 
 test("hiding confirms by reading the disk instead of writing the chat file twice", async () => {

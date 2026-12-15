@@ -5,6 +5,32 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.15.8] - 2026-12-16
+
+### Fixed
+
+- **读盘失败、对账对不上，不再把自动化永久停住。** 之前任何失败都会 `paused = true`，而解除暂停的代码在 `execute()` 开头，进 `execute()` 又要先过暂停检查——自己把自己锁死，只能手点「恢复」。现在这类失败只回「等待中」。
+- **迟到的失败不再覆盖新状态。** 生成和读盘都不响应取消（前者等四分钟兜底，后者用 `AbortSignal.timeout` 跑满 45 秒），迟到结算时会把「你主动点的暂停 / 切了后台」改写成「上次自动总结失败：读取超时」。现在只拦 `timeout` / `read-timeout` 这两个迟到码，并且顺手把卡在「生成中」的界面改回等待。
+- 普通取消（`cancelled`）仍走原路径，可恢复事务不受影响。
+
+### Changed
+
+- 读盘失败（`read-failed` / `read-timeout`）改为静默重试**一次**、5 秒后。还失败就放弃本轮、回等待，不暂停、不弹窗。最坏耗时从六分钟压到 95 秒。
+- 放弃时写一条 `lastError`（「读取存档失败，本轮先跳过。自动化没有暂停，下一次楼层变化会再试」）。手机上看不到控制台，一句提示都不留就成了静默失效。
+- 本机状态类失败（`another-tab` / `stale-tab` / `save-unconfirmed`）不重试、不暂停，回等待等下次触发。这两类数据在内存里是好的，下一次保存自然带上。
+- 生成类失败（接口报错、断流、生成超时）**行为完全不变**：仍然弹窗 + 暂停。那条路径不重试，重试只会烧请求。
+- 重试计数改在「对账通过」时清零。放在 `execute()` 开头会让每次失败前先归零，变成无限重试。
+- 删掉收尾核对里那张排除名单（`another-tab` / `stale-tab` / `read-failed` / `read-timeout` / `save-unconfirmed`）——这五个码都在上游 `return` 了，条件恒真，是死代码。
+- `status` 统一用 `pending` 三元判断，并显式 `paused = false`。
+- `createAutomationService` 新增 `retryDelays` 参数，默认 `[5000]`；测试传极短值，免得全量回归被真实等待拖住。
+- 修正 `schedule()` 里“100 毫秒”的注释，实际是 500 毫秒。
+
+### Tests
+
+- `tests/automation-integration.test.mjs` 新增 2 例：读盘失败一次静默重试且不暂停、重试一次后放弃且写 `lastError`。改写 3 例旧断言（读超时、`another-tab`/`stale-tab`），从“暂停”改为“回等待”。
+- i18n 新增 `automation.reason.read-unavailable`（中英各一条），433 key 对齐。
+- 全量 37 个文件 **274 例**全绿（2.15.7 为 272 例）。
+
 ## [2.15.7] - 2026-12-16
 
 ### Changed

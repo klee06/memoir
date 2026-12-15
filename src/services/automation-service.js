@@ -840,6 +840,11 @@ export function createAutomationService({
     processRange,
     ignoreSymbol,
     actions,
+    // 读盘失败后的重试间隔：默认只重试一次、5 秒后。
+    // 5 秒还读不到，说明不是瞬时抖动，是盘的持续问题，再等只是把"停下来"
+    // 往后推；下一次楼层变化通常几十秒内就到，那本来就是一次天然重试。
+    // 提出来做参数是为了让测试能传 [1] 这种极短值，不必真等 5 秒。
+    retryDelays = [5000],
 }) {
     let epoch = 0;
     let timer = null;
@@ -870,6 +875,12 @@ export function createAutomationService({
     let settleSince = 0;
     let lastTrigger = "";
     let generationTimedOut = false;
+    // 读盘失败后的静默重试：只重试一次，间隔见 retryDelays。
+    // 读不到盘只是「这一次没法对账」，不是总结失败，不该弹窗、不该暂停、
+    // 更不该把自动化永久停住（暂停后只有 execute() 能解除，而进 execute()
+    // 又要先过 paused 这道门，等于自锁）。
+    let retryTimer = null;
+    let retryCount = 0;
     // 「已确认区间暂时落在聊天长度之外」从什么时候开始算。
     // 刷新页面、切主题、改一条正则都会让酒馆重载聊天，重载中是拿不到完整楼层的；
     // 这里记下第一次撞见越界的时刻，交给 selectAutomaticRange 判断该等还是该报错。
@@ -897,10 +908,51 @@ export function createAutomationService({
     const diskInSync = (remote, config, options) =>
         inSyncWithDisk({ host, getStore }, remote, config, options);
 
+    /**
+     * 读盘失败后排一次静默重试。
+     *
+     * 为什么不能暂停：paused 一旦置真，清掉它的代码在 execute() 开头，
+     * 而进 execute() 又要先过 `if (config.paused) return skip(...)` 和
+     * schedule() 里那道同名闸门——自己把自己锁死，只能等用户手点恢复。
+     * 读盘失败是本地瞬时的，跟"总结失败"不是一回事，没理由停自动化。
+     *
+     * @returns {boolean} true = 已排上，调用方应直接 return；
+     *   false = 重试次数用完，交给调用方走「回等待 + 留痕」。
+     */
+    function queueRetry(config, failureCode) {
+        if (retryCount >= retryDelays.length) return false;
+        const delay = retryDelays[retryCount];
+        retryCount += 1;
+        // 回等待而不是已暂停：界面显示「等待中」，这正是要的效果
+        config.status = config.pending ? "awaiting-review" : "waiting";
+        config.reason = "";
+        config.paused = false;
+        notify();
+        clearTimeout(retryTimer);
+        const scheduledEpoch = epoch;
+        retryTimer = setTimeout(() => {
+            retryTimer = null;
+            // 期间换过聊天 / 被取消，这次重试作废
+            if (scheduledEpoch !== epoch) return;
+            void run();
+        }, delay);
+        // Node 下让这个定时器不要单独吊住进程（测试跑完就退出）；
+        // 浏览器里没有 unref，判空即可
+        if (typeof retryTimer?.unref === "function") retryTimer.unref();
+        console.info(
+            `【Memoir】读盘失败（${failureCode}），${delay / 1000} 秒后静默重试`,
+        );
+        return true;
+    }
+
     function cancel() {
         epoch++;
         clearTimeout(timer);
         timer = null;
+        // 退避重试也属于「这一次执行」，换聊天 / 手动操作时要一起作废，
+        // 否则会在新聊天上跑一次旧的重试
+        clearTimeout(retryTimer);
+        retryTimer = null;
         controller?.abort();
     }
 
@@ -1012,6 +1064,10 @@ export function createAutomationService({
                     await waitForCheck(signal);
                 }
                 if (!consistent) throw automationError("stale-tab");
+                // 对账已经过了，读盘重试计数归零。
+                // 位置必须在这里而不是 execute() 开头：开头每次都会执行，
+                // 一失败就清零会让重试次数永远攒不起来，变成无限重试。
+                retryCount = 0;
                 await verifyApprovedSources(store, host.context().chat);
                 host.assertCurrent(target);
                 signal.throwIfAborted();
@@ -1064,11 +1120,24 @@ export function createAutomationService({
                 });
             });
         } catch (error) {
-            // 被放弃的执行 + 迟到的超时：这次执行早就被取消（切聊天 / 手动操作 /
-            // 释放内存锁），请求却不响应 abort，四分钟后才回来结算。
-            // 再写状态就会把失败盖到新楼层上，看着像"刚生成完就失败"。
-            // 只拦这一种：普通取消仍要走下面的「回到等待 / 标记取消」路径。
-            if (localEpoch !== epoch && error?.code === "timeout") return;
+            // 被主动作废的执行：切聊天 / 手动操作 / 释放内存锁都会 epoch++。
+            // 生成请求和读盘都不响应 abort（前者要等四分钟兜底，后者用
+            // AbortSignal.timeout 要跑满 45 秒），迟到才结算。这时写失败就成了
+            // "刚取消就报失败"，而且会把界面永远留在「生成中」。
+            // 只拦这两种迟到码：普通取消（cancelled）是立刻返回的，属于本次执行的
+            // 真实结果，仍要走下面的「回等待 / 标记取消」路径。
+            if (
+                localEpoch !== epoch &&
+                (error?.code === "timeout" || error?.code === "read-timeout")
+            ) {
+                if (["generating", "committing", "hiding"].includes(config.status)) {
+                    config.status = config.pending
+                        ? "awaiting-review"
+                        : "waiting";
+                    config.reason = "";
+                }
+                return;
+            }
             if (host.identity()?.key === target.key) {
                 // 🚨 只有本服务自己主动取消才算“用户取消”；
                 // 接口超时 / 断流 / 上游拒绝一律当失败报出来
@@ -1090,8 +1159,7 @@ export function createAutomationService({
                     }
                     return;
                 }
-                config.paused = true;
-                config.reason =
+                const failureCode =
                     error?.code === "timeout"
                         ? "timeout"
                         : aborted
@@ -1099,6 +1167,53 @@ export function createAutomationService({
                           : typeof error.code === "string"
                             ? error.code
                             : "generation-failed";
+
+                // 读盘失败只是「这一次没法对账」，不是总结失败。
+                // 先静默重试一次；还失败就放弃本轮，回等待，不暂停、不弹窗。
+                // 但要留痕：只写 lastError。手机上看不到控制台，如果连一句提示
+                // 都没有，读盘坏了会表现成「一直在等楼层」，比报错更难排查。
+                if (failureCode === "read-failed" || failureCode === "read-timeout") {
+                    if (queueRetry(config, failureCode)) return;
+                    config.status = config.pending
+                        ? "awaiting-review"
+                        : "waiting";
+                    config.reason = "";
+                    config.paused = false;
+                    config.lastError = {
+                        code: failureCode,
+                        message: t("automation.reason.read-unavailable"),
+                        at: Date.now(),
+                    };
+                    retryCount = 0;
+                    notify();
+                    console.warn(
+                        `【Memoir】读盘连续失败（${failureCode}），本轮放弃。已回到等待，下次楼层变化会再试`,
+                    );
+                    return;
+                }
+
+                // 本机状态类失败：锁在别处、盘上对不上、收尾没确认。
+                // 数据在这边内存里是好的，下一次保存自然会带上，不需要暂停，
+                // 也不需要重试——等下一次自然触发即可。
+                if (
+                    failureCode === "another-tab" ||
+                    failureCode === "stale-tab" ||
+                    failureCode === "save-unconfirmed"
+                ) {
+                    config.status = config.pending
+                        ? "awaiting-review"
+                        : "waiting";
+                    config.reason = "";
+                    config.paused = false;
+                    notify();
+                    console.warn(
+                        `【Memoir】本轮跳过（${failureCode}），不暂停，等下次触发`,
+                    );
+                    return;
+                }
+
+                config.paused = true;
+                config.reason = failureCode;
                 config.status = "paused";
                 // 👇 小熊猫的通知代码！
                 if (!aborted) {
@@ -1122,19 +1237,16 @@ export function createAutomationService({
                         code: errCode,
                     });
                 }
+                // 只有"真的生成了但没确认"这种情况才值得再对一次账。
+                // 2.15.8 之后，读盘失败和本机状态类失败在上面的分支里已经 return 了，
+                // 原来这里那张排除名单（another-tab / stale-tab / read-failed /
+                // read-timeout / save-unconfirmed）已经恒不命中，属于死代码，删掉。
                 if (
                     !host.busy() &&
                     (!config.journal ||
                         ["completed", "undone", "invalidated"].includes(
                             config.journal.phase,
-                        )) &&
-                    ![
-                        "another-tab",
-                        "stale-tab",
-                        "read-failed",
-                        "read-timeout",
-                        "save-unconfirmed",
-                    ].includes(config.reason)
+                        ))
                 ) {
                     try {
                         await host.lock(target, async () => {
@@ -1265,7 +1377,7 @@ export function createAutomationService({
             clearTimeout(timer);
             const scheduledEpoch = epoch;
 
-            // 延迟 0.1 秒（100毫秒）执行，让出主线程给酒馆去存盘，避免并发冲突
+            // 延迟 500 毫秒执行，让出主线程给酒馆去存盘，避免并发冲突
             timer = setTimeout(() => {
                 timer = null;
                 if (scheduledEpoch !== epoch) return;
@@ -1298,7 +1410,7 @@ export function createAutomationService({
                 if (selected.reason !== "waiting") {
                     void run();
                 }
-            }, 500); // 👈 毫秒单位，100 毫秒后执行
+            }, 500); // 👈 毫秒单位，500 毫秒后执行
         },
         chatChanged() {
             cancel();
