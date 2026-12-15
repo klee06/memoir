@@ -27,6 +27,25 @@ function reasonText(code) {
  * 仪表盘的「下一批」：按参数预测区间，哪怕聊天还没长到那层。
  * 只是展示，不参与选批——真正的选批仍然走 selectAutomaticRange。
  */
+/** 执行被拦住的原因文案，只认最近一分钟内的，免得旧原因挂着误导人 */
+const BLOCK_TEXT = {
+    "host-busy": "automation.block.hostBusy",
+    running: "automation.block.running",
+    "manual-busy": "automation.block.manualBusy",
+    editing: "automation.block.editing",
+    draft: "automation.block.draft",
+    pending: "automation.block.pending",
+};
+
+function blockNote(skip) {
+    if (!skip?.code) return "";
+    if (Date.now() - Number(skip.at || 0) > 60000) return "";
+    const code = String(skip.code);
+    if (code.startsWith("journal-")) return t("automation.block.journal");
+    const key = BLOCK_TEXT[code];
+    return key ? t(key) : "";
+}
+
 function renderNextLine(config, messages, ranges) {
     const el = byId("next");
     if (!el) return;
@@ -71,9 +90,16 @@ function renderNextLine(config, messages, ranges) {
         }
 
         switch (predicted.state) {
-            case "ready":
-                el.innerHTML = `${label} ${range} <span class="cc-dash-note">${t("automation.nextReady")}</span>`;
+            case "ready": {
+                // 判据说"可以开始"，但实际执行可能正卡在某道门上（酒馆还在存盘、
+                // 上一批没跑完、有草稿等）。把原因挂在同一行，手机上也能看见。
+                const note = blockNote(runtime?.lastSkip);
+                const text = note
+                    ? `${t("automation.nextReady")} · ${note}`
+                    : t("automation.nextReady");
+                el.innerHTML = `${label} ${range} <span class="cc-dash-note${note ? " is-warn" : ""}">${text}</span>`;
                 return;
+            }
             case "waiting":
                 el.innerHTML = `${label} ${range} <span class="cc-dash-note is-warn">${t("automation.nextMissing", {
                     count: predicted.missing,
@@ -432,7 +458,11 @@ export function refreshAutomationUi(force = false) {
     byId("recover").hidden = !unresolved;
     syncRecoverState();
     byId("undo").disabled =
-        !target || runtime.busy || config.journal?.phase !== "completed";
+        !target ||
+        runtime.busy ||
+        !["completed", "saved", "originals-restored"].includes(
+            config.journal?.phase,
+        );
     byId("save").disabled =
         !target || runtime.busy || !!unresolved || config.schemaVersion !== 1;
     for (const id of [

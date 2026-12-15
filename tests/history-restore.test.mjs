@@ -124,3 +124,22 @@ test("融合把多段压成一段：不是前缀，照旧清空", () => {
     assert.equal(stack.entries.length, 1, "融合是换基准，不能当成线性推进");
     assert.equal(historyState().canUndo, false);
 });
+
+test("按钮灰着的时候要能说出原因：没得撤、重做到头", () => {
+    setup("", []);
+    ensureHistory();
+    // 只有一格：没得撤，而且不是"历史丢了"
+    const state = historyState();
+    assert.equal(state.canUndo, false);
+    assert.equal(state.undoReason, "empty");
+    assert.equal(state.canRedo, false);
+    assert.equal(state.redoReason, "end");
+    assert.ok(!state.undoReason.includes("floor"), "一格时不该报成撤到底");
+
+    setStore("A", [range(0, 14)]);
+    markChanged("采纳A");
+    setStore("A\nB", [range(0, 14), range(15, 29)]);
+    markChanged("采纳B");
+    assert.equal(historyState().canUndo, true, "推了两步就应该能撤");
+    assert.equal(historyState().undoReason, "");
+});

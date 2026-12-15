@@ -158,13 +158,28 @@ function registerEventHandlers() {
         updateSettings({ skipZeroFloor: false });
     });
 
-    // 🚨 终极唤醒：只要楼层有任何增删改，立刻强制检查！
-    const forceCheck = () => {
-        automation.cancel();
-        const config = automation.state();
+    // 🚨 终极唤醒：楼层有任何增删改就检查一次。
+    // 以前是「试三次、1.5 秒封顶，失败就等下次事件」。手机端 AI 回复结束后，
+    // 酒馆要存盘、重渲染、还要等别的扩展跑完，isGenerating 经常超过 1.5 秒，
+    // 三次全部落空，于是到了该总结的楼层不动，非得等下一条消息才跑。
+    // 现在换成有上限的等待窗口：窗口内只要酒馆空闲就来一脚。
+    const CHECK_WINDOW_MS = 20000;
+    const CHECK_STEP_MS = 500;
+    let checkTimer = null;
+    let checkDeadline = 0;
 
-        // 强行清灰（防幽灵状态）
-        if (config.mode !== "manual") {
+    // 只有这些事件真的改变了楼层结构，才允许打断正在跑的批次
+    const STRUCTURAL_EVENTS = new Set([
+        event_types.MESSAGE_DELETED,
+        event_types.MESSAGE_SWIPED,
+        event_types.MESSAGE_UPDATED,
+    ]);
+
+    const forceCheck = ({ structural = false } = {}) => {
+        const config = automation.state();
+        // 清灰只在没有任务在跑的时候做。committing / hiding 阶段抹 journal，
+        // 会让另一页收尾时对不上账，那一段交给卡死检测和恢复入口。
+        if (config.mode !== "manual" && !automation.busy) {
             config.paused = false;
             config.reason = "";
             config.status = "idle";
@@ -179,29 +194,39 @@ function registerEventHandlers() {
             }
         }
 
-        // 🚨 核心大招：3次黄金试探（每次间隔 0.5 秒）
-        const tryRun = (retryCount = 0) => {
-            // 如果酒馆还在重载风暴中
-            if (automation.host.busy()) {
-                // 如果试探了 3 次（1.5 秒）还在忙，直接放弃，等下次事件唤醒
-                if (retryCount >= 3) {
-                    console.log("【Memoir】试探3次，底层仍在重载，放弃本轮。");
-                    return;
-                }
-                setTimeout(() => tryRun(retryCount + 1), 500);
+        // 楼层结构真的变了才打断；只是多了一条消息，不该砍掉正在生成的总结
+        if (structural) {
+            automation.cancel();
+        }
+
+        checkDeadline = Date.now() + CHECK_WINDOW_MS;
+        if (checkTimer) {
+            return; // 已经在窗口里，共用同一个定时器，不叠加
+        }
+
+        const tick = () => {
+            checkTimer = null;
+            if (Date.now() > checkDeadline) {
+                console.log("【Memoir】等待窗口结束，酒馆仍在忙，先等下一次事件。");
                 return;
             }
-
-            // 只要酒馆不忙了，立刻一脚踹开门
-            if (config.mode !== "manual") {
+            if (automation.host.busy() || automation.busy) {
+                checkTimer = setTimeout(tick, CHECK_STEP_MS);
+                return;
+            }
+            const latest = automation.state();
+            if (latest.mode !== "manual") {
                 automation.run();
             } else {
                 automation.schedule("force-" + Date.now());
             }
+            // run() 的首行是同步判定：因为酒馆还在存盘被拦下时，继续等
+            if (automation.lastSkip?.code === "host-busy") {
+                checkTimer = setTimeout(tick, CHECK_STEP_MS);
+            }
         };
 
-        // 延迟 100 毫秒启动第一次试探
-        setTimeout(() => tryRun(0), 100);
+        checkTimer = setTimeout(tick, 100);
     };
 
     // 把酒馆里所有能改变楼层的动作全绑上
@@ -213,7 +238,9 @@ function registerEventHandlers() {
         event_types.MESSAGE_SWIPED,
         event_types.GENERATION_STOPPED,
     ]) {
-        eventSource.on(type, () => forceCheck());
+        eventSource.on(type, () =>
+            forceCheck({ structural: STRUCTURAL_EVENTS.has(type) }),
+        );
     }
 
     eventSource.on(

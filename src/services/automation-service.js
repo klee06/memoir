@@ -24,6 +24,19 @@ import { notify } from "../utils.js";
 
 const GENERATION_TIMEOUT_MS = 240_000;
 
+/**
+ * 这一次 execute() 为什么没跑成。
+ * 以前所有拦截都是静默 return，界面上只剩一个「可以开始」却不动，
+ * 手机端又看不到控制台，等于无从判断。现在每个拦截点都留一个代码，
+ * 由 UI 翻译成人话，也由调用方判断要不要等一会儿再试。
+ */
+let lastSkip = null;
+
+function skip(code) {
+    lastSkip = { code, at: Date.now() };
+    return null;
+}
+
 function withTimeout(promise, ms, onTimeout) {
     return new Promise((resolve, reject) => {
         let settled = false;
@@ -261,8 +274,13 @@ export function createAutomationActions({
         if (phase === "completed") currentState().lastError = null;
         try {
             await saveState(target);
+            delete journal.saveUnconfirmed;
         } catch (error) {
+            // 落盘没确认成功就把阶段降到 fallback，让"恢复"仍能补写一次——
+            // 这条补写路径不能砍，砍了万一盘上真没写进去就永久丢数据。
+            // 撤销被卡死的问题在 undo() 里单独解开，不靠伪造终态。
             journal.phase = fallback;
+            journal.saveUnconfirmed = true;
             Object.assign(currentState(), {
                 paused: true,
                 status: "paused",
@@ -646,8 +664,23 @@ export function createAutomationActions({
     async function undo(target) {
         const config = currentState(),
             journal = config.journal;
-        if (!journal || journal.phase !== "completed")
+        // 上一次收尾落盘没确认成功时阶段停在 saved / originals-restored，
+        // 以前这会让撤销按钮永久灰掉。这里接受这两种"做完了但没写进盘"的状态，
+        // 先补写一次再撤。
+        if (
+            !journal ||
+            !["completed", "saved", "originals-restored"].includes(journal.phase)
+        )
             throw automationError("undo-unavailable");
+        if (journal.saveUnconfirmed || journal.phase !== "completed") {
+            try {
+                await saveState(target);
+                delete journal.saveUnconfirmed;
+                journal.phase = "completed";
+            } catch {
+                /* 补写失败就照常往下走，盘上的一致性校验会给出明确原因 */
+            }
+        }
         await validateDraft(
             target,
             { ...journal, chatKey: target.key },
@@ -852,12 +885,22 @@ export function createAutomationService({
 
     async function execute() {
         console.log("【Memoir】收到执行指令,开始检查楼层...");
+        lastSkip = null;
         const target = host.identity();
-        if (!target || active || manualBusy || host.busy() || isEditing())
-            return;
+        if (!target) return skip("no-chat");
+        if (active) return skip("running");
+        if (manualBusy) return skip("manual-busy");
+        if (host.busy()) return skip("host-busy");
+        if (isEditing()) return skip("editing");
         const config = state();
         // 🚨 小熊猫：只要不是手动模式，且不是你自己点的暂停，强行解除一切封锁！
-        if (config.mode !== "manual" && config.reason !== "user-paused") {
+        // 但 committing / hiding 是有写入正在进行的阶段，这一段不能抹：
+        // 抹掉 journal 之后另一页收尾时对不上账，这一批就再也撤不回去。
+        if (
+            config.mode !== "manual" &&
+            config.reason !== "user-paused" &&
+            !["committing", "hiding"].includes(config.status)
+        ) {
             config.paused = false;
             config.reason = "";
             config.status = "idle";
@@ -873,17 +916,17 @@ export function createAutomationService({
         }
 
         // 剩下的正常拦截（尊重你手动的暂停）
+        if (config.mode === "manual") return skip("manual-mode");
+        if (config.paused) return skip(config.reason || "paused");
+        if (config.pending) return skip("pending");
+        if (hasDraft()) return skip("draft");
         if (
-            config.mode === "manual" ||
-            config.paused ||
-            config.pending ||
-            hasDraft() ||
-            (config.journal &&
-                !["completed", "undone", "invalidated"].includes(
-                    config.journal.phase,
-                ))
+            config.journal &&
+            !["completed", "undone", "invalidated"].includes(
+                config.journal.phase,
+            )
         ) {
-            return;
+            return skip(`journal-${config.journal.phase}`);
         }
         const reason = !host.capable()
             ? "capability-unavailable"
@@ -892,7 +935,7 @@ export function createAutomationService({
             config.paused = true;
             config.reason = reason;
             notify();
-            return;
+            return skip(reason);
         }
 
         // 旧版楼层编号（从 1 开始）还没迁移就先不让总结，
@@ -901,7 +944,7 @@ export function createAutomationService({
             config.paused = true;
             config.reason = "legacy-floors";
             notify();
-            return;
+            return skip("legacy-floors");
         }
         const localEpoch = epoch;
         controller = new AbortController();
@@ -963,7 +1006,7 @@ export function createAutomationService({
                     if (selected.reason !== "waiting")
                         throw automationError(selected.reason);
                     config.status = "waiting";
-                    return;
+                    return skip("waiting");
                 }
                 const assertValid = () => {
                     host.assertCurrent(target);
@@ -1123,6 +1166,10 @@ export function createAutomationService({
         host,
         get busy() {
             return stage !== "idle" || manualBusy;
+        },
+        /** 最近一次 execute() 没跑成的原因，UI 与调用方都读这个 */
+        get lastSkip() {
+            return lastSkip;
         },
         get committing() {
             return stage === "committing" || stage === "hiding";

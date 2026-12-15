@@ -424,9 +424,23 @@ export function historyState() {
         : fusionRedo
           ? "融合"
           : "";
+    const canUndo = drifted || stackUndo || fusionUndo;
+    const canRedo = stackRedo || fusionRedo;
+    // 不可点时给个原因：栈里只有一格（本来就没得撤）和历史被作废（丢了）
+    // 以前长得一模一样，用户分不清是正常还是出错。
+    const undoReason = canUndo
+        ? ""
+        : stack.entries.length <= 1
+          ? "empty"
+          : stack.index <= floor
+            ? "floor"
+            : "none";
+    const redoReason = canRedo ? "" : "end";
     return {
-        canUndo: drifted || stackUndo || fusionUndo,
-        canRedo: stackRedo || fusionRedo,
+        canUndo,
+        canRedo,
+        undoReason,
+        redoReason,
         drifted,
         depth: Math.max(0, stack.index - floor),
         index: stack.index,
@@ -646,6 +660,16 @@ function pruneFusionSnapshot(current) {
     const key = docKey(current);
     if (chain.some((entry) => entry?.keyAfter === key || entry?.keyBefore === key))
         return;
+    // 当前内容已经往前走了几步（比如融合之后又自动采纳了一批），但历史里还留着
+    // 链上的一端——撤回来仍然用得到这条链，这时候清掉等于把「再撤一次」废掉。
+    const stack = stacks.get(getCurrentChatKey());
+    const alive = stack?.entries?.some((entry) => {
+        const entryKey = docKey(entry.doc);
+        return chain.some(
+            (item) => item?.keyAfter === entryKey || item?.keyBefore === entryKey,
+        );
+    });
+    if (alive) return;
     store.fusionSnapshots = [];
     saveMetadataDebounced();
 }

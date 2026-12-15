@@ -726,10 +726,18 @@ function updateHistoryButtons(root) {
     const undoName = state.drifted ? t("segments.opPending") : state.undoLabel;
     undoBtn.title = state.canUndo && undoName
         ? `${t("segments.undoHint")}：${undoName}`
-        : t("segments.undoHint");
+        : reasonHint(state.undoReason) || t("segments.undoHint");
     redoBtn.title = state.canRedo && state.redoLabel
         ? `${t("segments.redoHint")}：${state.redoLabel}`
-        : t("segments.redoHint");
+        : reasonHint(state.redoReason) || t("segments.redoHint");
+}
+
+/** 按钮不可点时，把原因写进提示：只有一段总结和历史丢了，以前长得一模一样 */
+function reasonHint(reason) {
+    if (reason === "empty") return t("automation.history.undoEmpty");
+    if (reason === "floor") return t("automation.history.undoFloor");
+    if (reason === "end") return t("automation.history.redoEnd");
+    return "";
 }
 
 function bindUndoRedo(root) {
@@ -824,7 +832,7 @@ function bindUndoRedo(root) {
         if (result.automationResumed) {
             // 撤销"删除此段"后把自动化放回去，否则你会以为它坏了
             try {
-                getAutomationRuntime()?.schedule?.("undo-resume");
+                getAutomationRuntime()?.schedule?.(`undo-resume-${Date.now()}`);
             } catch {
                 /* ignore */
             }

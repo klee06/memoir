@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.14.0] - 2026-12-15
+
+### Fixed
+
+- **该总结却不触发、通知来得晚一层。** 触发以前靠单个事件回调，酒馆存盘、正在生成回复、手动操作这类「暂时不能动」的时机一过就没人再问一遍，只能等下一个事件。现在改成状态驱动：`forceCheck` 起一个最长 20 秒、每 500 毫秒退避的窗口，只要判定被 `host-busy`、`running` 这类暂时原因挡住就继续等，等到窗口结束才放弃；只有删楼、swipe、改楼这三种真正改动了楼层的结构事件才会取消正在跑的一批。参数 15/1、起始 300 时第 315 楼仍是 user 层，`limitMes = 300+15+1-1 = 315`，缺 1 楼属正常等待，第 316 楼（AI 回复完）就绪即触发。
+- **「可以开始」和「等待新增楼层」自相矛盾。** 判定说可以开始，实际执行却卡在门上，而门上原因只写进日志，手机上（看不到控制台）就表现为徽章一直说等待。现在执行被拦时记下 `lastSkip`（原因码 + 时间），工作台下一批那行在「可以开始」后面追加真实原因（正在等酒馆存盘 / 上一批还在跑 / 正在执行手动操作 / 总结区还有未保存的编辑 / 有草稿 / 上一批收尾未确认先点恢复）。超过一分钟的旧原因不再显示，免得挂着误导。
+- **徽章、提示条、按钮、日志四个地方说的原因不一样。** 拦截原因统一由 `execute()` 出口给出，标识为 `no-chat` / `running` / `manual-busy` / `host-busy` / `editing` / `manual-mode` / `paused` / `pending` / `draft` / `journal-<阶段>` / `capability-unavailable` / `legacy-floors` / `waiting`，各处共用同一份。
+- **「恢复并检查一批」会把正在跑的一批掐掉。** 以前无条件 `cancel()`，收尾阶段（`committing`、`hiding`）被掐会留下半截交易。现在只在这两个阶段之外解锁。
+- **强行解锁会把收尾中的交易扔掉。** 清 journal、清 pending、清暂停的「强行」路径收窄，`committing` / `hiding` 期间不再动这些字段。
+- **一次落盘失败让撤销永久失效。** 收尾落盘没确认成功时阶段降为 `saved` / `originals-restored`，而撤销按钮只认 `completed`，于是灰到下一批覆盖 journal 为止，点「恢复」才能救回来。现在撤销接受这两种「做完了但没写进盘」的阶段，动手前先补写一次；补写仍失败就交给盘上一致性校验给出明确原因。**降级本身保留**——那条降级路径是「恢复」能补写的唯一依据，砍掉就没机会把数据补回盘上。
+- **撤销/重做灰着时看不出是哪种情况。** 以前「本来就只有一个总结」和「历史被作废丢了」长得一模一样。`historyState()` 现在带 `undoReason`（`empty` / `floor` / `none`）和 `redoReason`（`end`），光标悬停即可分辨。
+- **融合后又自动采纳，融合链被整条清掉。** `pruneFusionSnapshot()` 原来按「当前文档不在链上」判定作废；采纳之后当前文档当然不在链上，于是融合前后的来回（第二次撤销）就断了。现在只要历史栈里还留着链上任一端就不清。顺带核对过：融合后第一次撤销不是空转，`syncWithStore` 对相同内容不压步、`pushDoc(truncate)` 保证栈顶等于融合后。
+- **同一毫秒内的两次重绘共用节流键，第二次被吞掉。** 恢复自动采用后刷新片段面板用的 `schedule("undo-resume")` 改成带时间戳的唯一键，避免固定 key 去重。
+
+### Added
+
+- 新增 10 条文案（中英各 10）：`automation.block.*` 7 条拦截原因、`automation.history.*` 3 条撤销/重做原因。
+
+### Tests
+
+- `automation-integration` 新增「收尾落盘没确认时撤销仍可用，且不需要先点恢复」：落盘失败 → 阶段 `saved` 且带 `saveUnconfirmed` → 恢复落盘能力后直接撤销成功、标记清除。22 → 23 例。
+- `history-restore` 新增「按钮灰着时要能说出原因」：单格栈报 `empty` 而不是 `floor`、`redoReason` 为 `end`、推两步后可撤且原因为空。4 → 5 例。
+- 全量 32 文件 227 例全绿；i18n 引用 key 422 条，中英缺失 0、多余 0。
+
 ## [2.13.7] - 2026-12-15
 
 ### Changed

@@ -143,6 +143,25 @@ test("a failed final adoption save preserves a nonterminal recovery journal", as
     assert.equal(journal.phase, "completed");
 });
 
+test("undo still works after an unconfirmed final save without a manual recover", async () => {
+    const f = await fixture();
+    const journal = await f.actions.commit({ key: "a" }, f.draft, summarySnapshot(f.store));
+    const save = f.host.save;
+    let fail = true;
+    f.host.save = async (...args) => {
+        if (fail) throw Object.assign(new Error("read-failed"), { code: "read-failed" });
+        return save(...args);
+    };
+    await assert.rejects(f.actions.finish({ key: "a" }, journal));
+    assert.equal(journal.phase, "saved");
+    assert.equal(journal.saveUnconfirmed, true);
+    fail = false;
+    f.host.save = save;
+    await f.actions.undo({ key: "a" });
+    assert.equal(journal.phase, "undone");
+    assert.equal(journal.saveUnconfirmed, undefined);
+});
+
 test("changed archived source is checked even before the UI stale flag updates", async () => {
     let calls = 0;
     const f = await fixture({ generate: async () => { calls++; throw new Error("must not run"); } });
