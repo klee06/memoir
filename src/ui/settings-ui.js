@@ -1,6 +1,7 @@
 import { SETTINGS_MOUNT_SELECTOR } from "../constants.js";
 import { t } from "../i18n.js";
-import { normalizeNonNegativeInteger, notify, filterStProxies } from "../utils.js";
+import { normalizeNonNegativeInteger, notify, mergeProxySources } from "../utils.js";
+import { getSafeContext } from "../core/context.js";
 import {
     applyApiProfile,
     deleteCurrentApiProfile,
@@ -257,15 +258,10 @@ function separator() {
 }
 
 /**
- * 把酒馆「反向代理预设」列出来，选中就回填地址/密钥/名称。
- * 读不到（版本差异、没装、无预设）就整块隐藏，绝不影响原有手填流程。
+ * 取两份预设来源：酒馆反向代理（settings.json 的 proxies）和 API 钥匙库
+ * （extension_settings.apiVault.profiles）。后者读不到就当没装，绝不影响前者。
  */
-async function populateStProxyOptions() {
-    const select = document.getElementById("cc-st-proxy-select");
-    const hint = document.getElementById("cc-st-proxy-hint");
-    if (!select) {
-        return;
-    }
+async function loadProxySources() {
     let proxies = [];
     try {
         const mod = await import("/scripts/openai.js");
@@ -273,17 +269,41 @@ async function populateStProxyOptions() {
     } catch {
         proxies = [];
     }
+    let vaultProfiles = [];
+    try {
+        const vault = getSafeContext()?.extensionSettings?.apiVault;
+        if (Array.isArray(vault?.profiles)) {
+            vaultProfiles = vault.profiles;
+        }
+    } catch {
+        vaultProfiles = [];
+    }
+    return { proxies, vaultProfiles };
+}
 
-    // 酒馆的 proxies 第一项恒为 { name: "None", url: "" } 占位，它不是用户的预设，
-    // 直接滤掉，否则下拉里会出现「不导入 / None」两个等价项。
-    const usable = filterStProxies(proxies);
+/**
+ * 把酒馆「反向代理预设」和「API 钥匙库」并成一个下拉，选中就回填地址/密钥/名称。
+ * 两个来源都读不到就整块禁用并说明缺什么，绝不隐藏成"功能不存在"。
+ */
+async function populateStProxyOptions() {
+    const select = document.getElementById("cc-st-proxy-select");
+    const hint = document.getElementById("cc-st-proxy-hint");
+    if (!select) {
+        return;
+    }
+    const { proxies, vaultProfiles } = await loadProxySources();
+    const merged = mergeProxySources({
+        proxies,
+        vaultProfiles,
+        vaultSuffix: t("settings.apiStProxyVaultSuffix"),
+    });
 
     select.hidden = false;
     if (hint) {
         hint.hidden = false;
     }
 
-    if (!usable.length) {
+    if (!merged.total) {
         // 没装插件时不隐藏这一块，改成明确告诉用户缺什么
         select.disabled = true;
         select.innerHTML = `<option value="">${t("settings.apiStProxyMissing")}</option>`;
@@ -295,14 +315,26 @@ async function populateStProxyOptions() {
 
     select.disabled = false;
     select.innerHTML = `<option value="">${t("settings.apiStProxyNone")}</option>`;
-    usable.forEach(({ proxy, index }) => {
+    for (const item of merged.items) {
         select.insertAdjacentHTML(
             "beforeend",
-            `<option value="${index}">${escapeHtml(proxy.name || proxy.url || `#${index + 1}`)}</option>`,
+            `<option value="${item.value}">${escapeHtml(item.label)}</option>`,
         );
-    });
+    }
     if (hint) {
-        hint.textContent = t("settings.apiStProxyHint");
+        const parts = [
+            t("settings.apiStProxyMergedHint", {
+                total: merged.total,
+                proxies: merged.stats.proxy,
+                vault: merged.stats.vault,
+            }),
+        ];
+        if (merged.stats.skipped) {
+            parts.push(
+                t("settings.apiStProxySkipped", { count: merged.stats.skipped }),
+            );
+        }
+        hint.textContent = parts.join(" ");
     }
 }
 
@@ -638,40 +670,76 @@ function bindSettingsEvents() {
     document
         .getElementById("cc-st-proxy-select")
         ?.addEventListener("change", async (event) => {
-            const index = Number(event.target.value);
-            if (!Number.isInteger(index) || index < 0) {
+            // 选项值是「p:<proxies 下标>」或「v:<钥匙库 id>」，两个来源可能下标撞车，
+            // 所以必须带前缀解析，不能像以前那样直接 Number(value)。
+            const raw = String(event.target?.value || "");
+            if (!raw) {
                 return;
             }
-            let proxies = [];
-            try {
-                const mod = await import("/scripts/openai.js");
-                proxies = Array.isArray(mod?.proxies) ? mod.proxies : [];
-            } catch {
+            const separator = raw.indexOf(":");
+            const kind = separator > 0 ? raw.slice(0, separator) : "";
+            const ref = separator > 0 ? raw.slice(separator + 1) : "";
+            if (!ref) {
                 return;
             }
-            const proxy = proxies[index];
-            if (!proxy) {
+            const { proxies, vaultProfiles } = await loadProxySources();
+            let preset = null;
+            if (kind === "p") {
+                const index = Number(ref);
+                if (!Number.isInteger(index) || index < 0) {
+                    return;
+                }
+                const proxy = proxies[index];
+                if (!proxy) {
+                    return;
+                }
+                preset = {
+                    name: proxy.name,
+                    url: proxy.url,
+                    key: proxy.password,
+                    model: proxy.model,
+                };
+            } else if (kind === "v") {
+                const profile = vaultProfiles.find(
+                    (item) => String(item?.id || "").trim() === ref,
+                );
+                if (!profile) {
+                    return;
+                }
+                preset = {
+                    name: profile.name,
+                    url: profile.url,
+                    key: profile.key,
+                    model: profile.model,
+                };
+            }
+            if (!preset) {
                 return;
             }
-            const apiUrl = String(proxy.url || "").trim();
-            const apiKey = String(proxy.password || "").trim();
-            const model = String(proxy.model || "").trim();
+            const apiUrl = String(preset.url || "").trim();
+            const apiKey = String(preset.key || "").trim();
+            const model = String(preset.model || "").trim();
             setValue("cc-provider-url", apiUrl);
             if (apiKey) {
                 setValue("cc-provider-key", apiKey);
             }
-            if (model) {
-                setValue("cc-provider-model", model);
+            // 酒馆的 proxies 没有 model 字段，钥匙库的条目才有；模型框已经有值时不覆盖
+            const currentModel = String(
+                document.getElementById("cc-provider-model")?.value || "",
+            ).trim();
+            const nextModel = currentModel || model;
+            if (nextModel && nextModel !== currentModel) {
+                setValue("cc-provider-model", nextModel);
             }
             updateIndependentApiConfig({
                 apiUrl,
-                apiKey,
-                ...(model ? { model } : {}),
+                ...(apiKey ? { apiKey } : {}),
+                ...(nextModel ? { model: nextModel } : {}),
                 transport: currentTransport(),
             });
 
             // 名称也跟着预设走：选完就不用再手打一遍
-            const name = String(proxy.name || "").trim();
+            const name = String(preset.name || "").trim();
             if (!name) {
                 refreshStatusPanel();
                 return;

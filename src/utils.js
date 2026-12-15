@@ -160,6 +160,98 @@ export function filterStProxies(proxies) {
         });
 }
 
+/**
+ * 把「酒馆反向代理预设」和「API 钥匙库」并成一个平铺列表。
+ *
+ * 两边不是同一份数据：酒馆的预设存在 settings.json 的 proxies 里，钥匙库的完整
+ * 库在 extension_settings.apiVault.profiles 里，只有挂了 proxyRef 的那几条才被
+ * 它写进 proxies。合并时以酒馆的在前（那是真正在用的），钥匙库的补在后面。
+ *
+ * 去重按「地址 + 密钥」同时相同，只留先出现的那条：同一个站点配两把不同的 key
+ * 是两条，不能合并；而钥匙库写进 proxies 的那几条会被读到两次，必须并成一条。
+ *
+ * 钥匙库里没有地址的条目不列（memoir 拼不出请求），只计数，交给上层提示。
+ */
+export function mergeProxySources({
+    proxies = [],
+    vaultProfiles = [],
+    vaultSuffix = " (vault)",
+} = {}) {
+    const items = [];
+    const seen = new Set();
+    const stats = { proxy: 0, vault: 0, skipped: 0 };
+
+    const normalizeUrl = (url) =>
+        String(url || "")
+            .trim()
+            .toLowerCase()
+            .replace(/\/+$/, "");
+    const identity = (url, key) => `${normalizeUrl(url)}\n${String(key || "").trim()}`;
+    const push = (item) => {
+        const id = identity(item.url, item.key);
+        if (seen.has(id)) {
+            return false;
+        }
+        seen.add(id);
+        items.push(item);
+        return true;
+    };
+
+    for (const { proxy, index } of filterStProxies(proxies)) {
+        const url = String(proxy?.url || "").trim();
+        const key = String(proxy?.password || "").trim();
+        const name = String(proxy?.name || "").trim() || url || `#${index + 1}`;
+        const added = push({
+            value: `p:${index}`,
+            source: "proxy",
+            name,
+            url,
+            key,
+            model: String(proxy?.model || "").trim(),
+        });
+        if (added) {
+            stats.proxy += 1;
+        }
+    }
+
+    for (const profile of Array.isArray(vaultProfiles) ? vaultProfiles : []) {
+        const id = String(profile?.id || "").trim();
+        const url = String(profile?.url || "").trim();
+        if (!id || !url) {
+            stats.skipped += 1;
+            continue;
+        }
+        const added = push({
+            value: `v:${id}`,
+            source: "vault",
+            name: String(profile?.name || "").trim() || url,
+            url,
+            key: String(profile?.key || "").trim(),
+            model: String(profile?.model || "").trim(),
+        });
+        if (added) {
+            stats.vault += 1;
+        }
+    }
+
+    // 只有真撞名才加后缀，列表默认保持干净。撞名后再撞就补序号。
+    const used = new Set();
+    for (const item of items) {
+        let label = item.name;
+        if (used.has(label) && item.source === "vault") {
+            let round = 0;
+            do {
+                round += 1;
+                label = `${item.name}${vaultSuffix}${round > 1 ? ` (${round})` : ""}`;
+            } while (used.has(label));
+        }
+        used.add(label);
+        item.label = label;
+    }
+
+    return { items, stats, total: items.length };
+}
+
 /** 从 #hex / rgb() / rgba() 里取感知亮度（0-1），解析不出来返回 null */
 export function colorLuminance(raw) {
     const text = String(raw || "").trim();

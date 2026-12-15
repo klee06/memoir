@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.13.7] - 2026-12-15
+
+### Changed
+
+- 「从酒馆反向代理导入」现在同时列出 API 钥匙库（st-api-vault）里的连接。以前只读酒馆的 `proxies`，而钥匙库的完整库存放在 `extensionSettings.apiVault.profiles`，只有挂了 `proxyRef` 的那几条才会被它写进 `proxies`，所以会出现钥匙库里 18 条、这里只看到 9 条。现在两个来源并成一个平铺列表：酒馆的排前面，钥匙库补后面。
+- 去重按「地址 + 密钥」同时相同，只留先出现的那条。同一个站点配两把不同的 key 是两条，不会被合并；钥匙库已经写进 `proxies` 的那几条会被读到两次，合并后只剩一条。地址比较会忽略大小写和尾部斜杠。
+- 只有真撞名时才给钥匙库那条加「（钥匙库）」后缀，连续撞名再补序号；不撞名就保持原名，列表不加多余标记。
+- 钥匙库里没有地址的条目不能用于 memoir（拼不出请求地址），不列出，只在下拉下面的提示里报数：「另有 N 条只有密钥、没有地址，未列出」。
+- 选项值从纯下标改成 `p:<下标>` / `v:<id>`，两个来源的下标可能撞车，必须带前缀才能正确回填。
+- 钥匙库条目带 `model`，选中时若模型框为空就一并填入；酒馆的 `proxies` 没有这个字段，保持原样不覆盖。
+
+### Tests
+
+- 新增 `tests/proxy-preset-merge.test.mjs` 8 例：顺序与 None 过滤、地址密钥双重去重、同站点两把 key 保留、斜杠与大小写归一、无地址跳过计数、重名后缀与序号、选项值前缀、model 带出与空来源兜底。用例数 217 → 225。
+
 ## [2.13.6] - 2026-12-15
 
 ### Fixed
