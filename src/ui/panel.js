@@ -243,6 +243,10 @@ function applyTheme(id) {
             surface: resolveCssColor(modal, p.surface),
             border: resolveCssColor(modal, p.border),
             text: resolveCssColor(modal, p.text),
+            // auto 跟着酒馆走：用户换酒馆主题不会触发 applyTheme，只在这里算一次
+            // 的话提示条会一直停在旧配色。把原始 var() 一并交给 utils，出条时现算。
+            auto: wanted === "auto",
+            raw: { bg: p.bg, surface: p.surface, border: p.border, text: p.text },
         });
         if (trigger) {
             trigger.style.background = p.bg;
@@ -784,10 +788,28 @@ function showManualCopy(text) {
         </div>`;
     const area = overlay.querySelector("textarea");
     if (area) area.value = text;
-    const close = () => overlay.remove();
+    // Esc 关的应该是这一层浮层，而不是整个面板（dialog 的默认行为）。
+    // <dialog> 的 cancel 事件可取消，拦下它就不会连带把面板关掉。
+    const onCancel = (event) => {
+        if (!overlay.isConnected) return;
+        event.preventDefault();
+        close();
+    };
+    const close = () => {
+        overlay.remove();
+        dialog.removeEventListener("cancel", onCancel);
+    };
+    dialog.addEventListener("cancel", onCancel);
     overlay.addEventListener("click", (event) => {
         // 点卡片外面才关，点文本框里是在选字
         if (event.target === overlay) close();
+    });
+    overlay.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            close();
+        }
     });
     overlay
         .querySelector(".cc-copyfallback-close")
@@ -843,9 +865,13 @@ function bindRequestLog() {
             btn.textContent = ok
                 ? t("settings.diagnosticsCopyDone")
                 : t("settings.diagnosticsCopyFail");
-            window.setTimeout(() => {
+            // 连点两下时，第一次的定时器不能在第二次反馈还在显示时把标签抹回去
+            clearTimeout(Number(btn.dataset.resetTimer) || 0);
+            const timer = window.setTimeout(() => {
                 btn.textContent = label;
+                delete btn.dataset.resetTimer;
             }, 1600);
+            btn.dataset.resetTimer = String(timer);
             if (ok) notify("success", t("settings.diagnosticsCopied"));
             else showManualCopy(text);
         });
@@ -1467,7 +1493,7 @@ const CSS = `
 .cc-page[data-cc-page="workspace"]>.cc-group+.cc-card{margin-top:12px}.cc-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}.cc-card-head strong{font-size:13.5px;font-weight:600;letter-spacing:.01em}
 /* 块与块之间只有一种间距：12px（原先基础卡 10、组合 12、手机例外 10 三档并存） */
 .cc-card+.cc-card{margin-top:12px}
-#cc-automation-options{margin-top:10px}#cc-automation-hide-row{margin-top:10px}#cc-automation-profile{overflow-wrap:anywhere;margin-top:10px}#cc-automation-status{margin-bottom:10px}#cc-automation-reason:empty{display:none}#cc-automation-reason .cc-reason-hint{display:block;margin-top:2px;font-size:.9em;opacity:.72;font-weight:400;color:var(--cc-dim)}.cc-modal [hidden]{display:none!important}
+#cc-automation-options{margin-top:10px}#cc-automation-hide-row{margin-top:10px}#cc-automation-profile{overflow-wrap:anywhere;margin-top:10px}#cc-automation-status{margin-bottom:10px}#cc-automation-reason:empty{display:none}#cc-automation-reason .cc-reason-hint{display:block;margin-top:2px;font-size:.9em;opacity:.72;font-weight:400;color:var(--cc-dim)}#cc-automation-reason.cc-reason-error{color:#c0392b}#cc-automation-reason.cc-reason-error{color:color-mix(in srgb,#e5534b 80%,var(--cc-text))}.cc-modal [hidden]{display:none!important}
 #cc-automation-toggle{width:36px;min-height:36px;color:var(--cc-text);background:none;border:0;padding:0;flex-shrink:0}
 .cc-automation-title{display:flex;align-items:center;gap:10px;min-width:0}.cc-automation-title .cc-btn{flex-shrink:0}
 .cc-help-overlay{position:absolute;inset:0;z-index:12;display:flex;flex-direction:column;min-height:0;background:var(--cc-bg);color:var(--cc-text);border-radius:inherit;overflow:hidden}

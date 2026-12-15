@@ -1327,10 +1327,9 @@ export function createAutomationService({
                     config.paused = false;
                     config.lastError = {
                         code: failureCode,
-                        message:
-                            failureCode === "request-aborted"
-                                ? t("automation.reason.request-aborted")
-                                : t("automation.reason.read-unavailable"),
+                        // 三个码各有各的说法：锁定在别的标签页 ≠ 读不到存档，
+                        // 一律写「读不到存档」会把人往错的方向带。
+                        message: t(`automation.reason.${failureCode}`),
                         at: Date.now(),
                     };
                     notify();

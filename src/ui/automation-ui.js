@@ -493,8 +493,13 @@ export function refreshAutomationUi(force = false) {
             more.textContent = hint;
             reason.appendChild(more);
         }
-        // 手动暂停不是故障，不上红字
-        reason.style.color = lastError && !pausedByUser ? "#c0392b" : "";
+        // 手动暂停不是故障，不上红字。
+        // 颜色交给样式表按主题算：写死 #c0392b 在深色主题里发闷，
+        // 和 2.15.13 那批「硬编码色」是同一个毛病。
+        reason.classList.toggle(
+            "cc-reason-error",
+            Boolean(lastError) && !pausedByUser,
+        );
     }
     const settings = getSettings();
     // 这里以前直接拼 main-archive / none / independent-api，用户看不出是什么

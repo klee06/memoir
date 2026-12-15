@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.15.16] - 2026-12-16
+
+### Fixed
+
+- **报错不再一律说「读不到存档」。** 换聊天、被别的标签页锁住、存档没确认写下去，这三种本机状态以前都显示「读不到存档」，把人往错的方向带；现在各说各的（`automation.reason.*` 的中英键早就有，只是没用）。
+- **提示条真的跟着面板主题换了。** 2.15.14 只在打开面板时取了一次颜色，之后切换酒馆主题提示条不会变；现在 `auto` 时每次出条都现算，并且把主题色解析成实色垫在渐变下面——主题色若带透明度（酒馆默认变量是 `rgba(23,23,23,1)`，自定义主题常带 alpha），提示条不会再整条半透明、把正文透出来。
+- **失败红字交给样式表。** 写死的 `#c0392b` 在深色主题里发闷，改成 `.cc-reason-error` 类，带 `color-mix` 兜底；手动暂停依然不上红字。
+- **复制按钮连点两次不再互相抹字。** 第一次「已复制」的复位定时器会把第二次的反馈中途改回原文案；现在记在按钮上，下次点击先清旧的。
+- **Esc 只关诊断浮层，不再顺手把整个面板关掉。** 浮层挂的是面板的 `cancel` 事件，之前一并 `preventDefault` 不了；现在拦 `cancel` + 浮层内 `keydown`，两层都只关浮层。
+
+### Changed
+
+- 深浅底判定的两个阈值（`0.6` / `0.55`）合并为 `LIGHT_BG_LUMINANCE = 0.6` 常量，注释说明它与正文色亮度判定是两回事、刻意分开。
+- `transport-retry.js` 注释里的「240 秒总预算 / 238 秒余量」更正为 2.15.11 之后的 150 秒口径。
+
 ## [2.15.15] - 2026-12-16
 
 ### Fixed

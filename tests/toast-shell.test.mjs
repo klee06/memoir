@@ -72,9 +72,42 @@ test("没主题时退回暖白 / 深蓝，不再是那支冷蓝白", () => {
     setToastTheme(null);
     const light = toastShell({ dark: false, accent: "#b8443f" }).style;
     const dark = toastShell({ dark: true, accent: "#f08a84" }).style;
-    assert.ok(light.includes("rgba(253, 249, 248, 0.98)"), "浅色档已换成暖白");
+    assert.ok(light.includes("background-color: #fdf9f8"), "浅色档已换成暖白");
     assert.equal(light.includes("226, 235, 246"), false, "冷蓝白必须消失");
-    assert.ok(dark.includes("rgba(39, 50, 64, 0.97)"), "深色档保持不变");
+    assert.ok(dark.includes("background-color: #273240"), "深色档保持深蓝");
+    // 无主题时不该有渐变层，底板本身就是最终颜色
+    assert.ok(light.includes("background-image: none"));
+});
+
+test("主题带 alpha 也只影响渐变层，底板永远不透明", () => {
+    setToastTheme({
+        bg: "rgba(23, 23, 23, 0.72)",
+        surface: "rgba(35, 45, 57, 0.72)",
+        border: "#3f607f",
+        text: "#edf6ff",
+    });
+    const { style } = toastShell({ dark: true, accent: "#f08a84" });
+    // 底板是实色，聊天正文不会透过提示条
+    assert.ok(style.includes("background-color: #182028"));
+    assert.ok(style.includes("background-image: linear-gradient"));
+    setToastTheme(null);
+});
+
+test("auto 主题缺 DOM 时不炸，仍给出可用的实色底板", () => {
+    setToastTheme({
+        bg: "var(--SmartThemeBlurTintColor, #182028)",
+        surface: "var(--SmartThemeBlurTintColor, #232d39)",
+        border: "var(--SmartThemeBorderColor, #435366)",
+        text: "var(--SmartThemeBodyColor, #eef3f7)",
+        auto: true,
+        raw: {
+            bg: "var(--SmartThemeBlurTintColor, #182028)",
+            surface: "var(--SmartThemeBlurTintColor, #232d39)",
+        },
+    });
+    const { style } = toastShell({ dark: true, accent: "#f08a84" });
+    assert.ok(style.includes("background-color:"), "底板必须存在");
+    setToastTheme(null);
 });
 
 test("语义色按实际底色亮度挑，不只看酒馆深浅", () => {

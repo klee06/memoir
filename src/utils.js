@@ -103,17 +103,58 @@ function toastPalette(type) {
  */
 let toastTheme = null;
 
+/**
+ * `auto` 主题（跟随酒馆）的两条特殊处理：
+ * - raw 里留着原始的 `var(...)` 字符串，出提示条时现算一次——用户换酒馆主题
+ *   不会触发 memoir 的 applyTheme，只在挂载时算一次的话颜色会一直停在旧主题；
+ * - 算出来的颜色可能带 alpha（主题色可自定义），渐变叠在聊天背景上会半透明，
+ *   所以底板另给一层实色，渐变只作为 background-image 压在上面。
+ */
 export function setToastTheme(palette) {
-    toastTheme =
-        palette && palette.bg
-            ? {
-                  bg: palette.bg,
-                  surface: palette.surface || palette.bg,
-                  border: palette.border || "",
-                  text: palette.text || "",
-              }
-            : null;
+    if (!palette || !palette.bg) {
+        toastTheme = null;
+        return;
+    }
+    toastTheme = {
+        bg: palette.bg,
+        surface: palette.surface || palette.bg,
+        border: palette.border || "",
+        text: palette.text || "",
+        auto: palette.auto === true,
+        raw: palette.raw && typeof palette.raw === "object" ? palette.raw : null,
+    };
 }
+
+/** 拉一个离屏探针，让浏览器把 `var(...)` 算成实色；失败就返回原值 */
+function probeColor(value) {
+    if (!value || !String(value).includes("var(")) return value;
+    const doc = globalThis.document;
+    if (!doc?.createElement || !doc.body || !globalThis.getComputedStyle) {
+        return value;
+    }
+    const probe = doc.createElement("span");
+    probe.style.cssText = `position:absolute;left:-9999px;top:0;width:0;height:0;overflow:hidden;pointer-events:none;color:${value}`;
+    doc.body.appendChild(probe);
+    const resolved = globalThis.getComputedStyle(probe)?.color || "";
+    probe.remove();
+    return resolved || value;
+}
+
+/** 当前生效的配色：auto 每次现算，其余直接用 panel 塞进来的字面量 */
+function activeToastTheme() {
+    if (!toastTheme) return null;
+    if (!toastTheme.auto || !toastTheme.raw) return toastTheme;
+    return {
+        ...toastTheme,
+        bg: probeColor(toastTheme.raw.bg),
+        surface: probeColor(toastTheme.raw.surface || toastTheme.raw.bg),
+        border: probeColor(toastTheme.raw.border || ""),
+        text: probeColor(toastTheme.raw.text || ""),
+    };
+}
+
+/** 底色偏浅的判定阈值；`isTavernDarkTheme()` 判的是正文色，两者刻意分开 */
+const LIGHT_BG_LUMINANCE = 0.6;
 
 /**
  * 底色算浅还是深：有主题就按实际亮度算，没有才沿用酒馆的深浅判断。
@@ -122,8 +163,9 @@ export function setToastTheme(palette) {
  * 语义色会挑错一档——深色档的红压在奶白底上发灰。
  */
 function toastLightBackground(dark) {
-    const luminance = toastTheme ? colorLuminance(toastTheme.bg) : null;
-    if (luminance !== null) return luminance > 0.6;
+    const palette = activeToastTheme();
+    const luminance = palette ? colorLuminance(palette.bg) : null;
+    if (luminance !== null) return luminance > LIGHT_BG_LUMINANCE;
     return !dark;
 }
 
@@ -195,15 +237,24 @@ export function toastShell({
     // 不在就用这组固定的暖白 / 深蓝——固定档的浅色也必须是暖的，
     // 原来那支冷蓝白（226,235,246）压在糖果主题的暖粉上会发灰，像蒙了脏。
     const light = toastLightBackground(dark);
-    const themed = toastTheme?.bg;
-    const background = themed
-        ? `linear-gradient(180deg, ${toastTheme.surface} 0%, ${toastTheme.bg} 100%)`
+    const palette = activeToastTheme();
+    const themed = palette?.bg;
+    // 底板一律给实色，主题渐变作为 background-image 叠在上面：
+    // 主题色是用户可自定义的，万一带 alpha（例如 rgba(23,23,23,.72)），
+    // 单用一根渐变会让整条半透明、把聊天正文透上来。
+    const solidBase = themed
+        ? light
+            ? "#fffdfb"
+            : "#182028"
         : light
-          ? "rgba(253, 249, 248, 0.98)"
-          : "rgba(39, 50, 64, 0.97)";
-    const color = (themed && toastTheme.text) || (light ? "#3a2e30" : "#eef2f7");
+          ? "#fdf9f8"
+          : "#273240";
+    const backgroundImage = themed
+        ? `linear-gradient(180deg, ${palette.surface} 0%, ${palette.bg} 100%)`
+        : "none";
+    const color = (themed && palette.text) || (light ? "#3a2e30" : "#eef2f7");
     const borderColor =
-        (themed && toastTheme.border) ||
+        (themed && palette.border) ||
         (light ? "rgba(170, 135, 140, 0.40)" : "rgba(255, 255, 255, 0.12)");
     const shadow = light
         ? "0 10px 22px rgba(60, 40, 45, 0.16)"
@@ -221,7 +272,8 @@ export function toastShell({
         display: flex;
         align-items: flex-start;
         gap: ${compact ? 8 : 9}px;
-        background: ${background};
+        background-color: ${solidBase};
+        background-image: ${backgroundImage};
         color: ${color};
         padding: ${padding};
         border-radius: ${radius}px;
