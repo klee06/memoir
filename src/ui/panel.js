@@ -8,6 +8,14 @@ import {
     formatRequestLog,
     requestKindLabel,
 } from "../services/request-log-service.js";
+import {
+    getConsoleLog,
+    consoleStats,
+    clearConsoleLog,
+    formatConsoleTime,
+    formatDiagnostics,
+} from "../services/console-log-service.js";
+import { VERSION } from "../version.js";
 import { bindFilterRulesUi } from "./filter-rules-ui.js";
 
 const ID = {
@@ -495,9 +503,20 @@ function settingsPage() {
         <div class="cc-card-head cc-collapse-toggle"><strong>${t("settings.requestLog")}</strong><i class="fa-solid fa-chevron-down cc-collapse-icon"></i></div>
         <div class="cc-collapse-body">
         <div class="cc-hint">${t("settings.requestLogHint")}</div>
+        <div class="cc-log-tabs">
+            <button type="button" class="cc-seg-chip" id="cc-log-tab-request" data-log-view="request">${t("settings.requestLogTabRequest")}</button>
+            <button type="button" class="cc-seg-chip" id="cc-log-tab-console" data-log-view="console">${t("settings.requestLogTabConsole")}</button>
+        </div>
         <div id="cc-request-log" class="cc-reqlog">${t("settings.requestLogEmpty")}</div>
+        <div id="cc-console-tools" class="cc-log-tools" hidden>
+            <button type="button" class="cc-seg-chip cc-seg-chip-sm" id="cc-log-filter-focus" data-log-filter="focus">${t("settings.requestLogFilterFocus")}</button>
+            <button type="button" class="cc-seg-chip cc-seg-chip-sm" id="cc-log-filter-all" data-log-filter="all">${t("settings.requestLogFilterAll")}</button>
+            <span class="cc-log-stats" id="cc-console-stats"></span>
+        </div>
+        <div id="cc-console-log" class="cc-consolelog" hidden>${t("settings.requestLogEmpty")}</div>
+        <div class="cc-log-privacy" id="cc-console-privacy" hidden>${t("settings.requestLogPrivacy")}</div>
         <div class="cc-actions">
-            <button id="cc-request-log-copy" class="cc-btn">${t("settings.requestLogCopy")}</button>
+            <button id="cc-request-log-copy" class="cc-btn">${t("settings.diagnosticsCopy")}</button>
             <button id="cc-request-log-clear" class="cc-btn">${t("settings.requestLogClear")}</button>
         </div>
         </div>
@@ -623,29 +642,147 @@ function formatLogSize(n) {
     return v >= 1000 ? `${(v / 1000).toFixed(1)}k` : String(v);
 }
 
+/** 当前看的是哪一段，只存内存：每次打开都回到「请求」，位置固定才好找 */
+let logView = "request";
+/** 控制台默认只显示插件打点与错误，切到「全部原文」才放开 */
+let logFilter = "focus";
+
+function refreshLogTabs() {
+    const requestTab = document.getElementById("cc-log-tab-request");
+    const consoleTab = document.getElementById("cc-log-tab-console");
+    if (requestTab)
+        requestTab.textContent = t("settings.requestLogTabRequestCount", {
+            n: getRequestLog().length,
+        });
+    if (consoleTab)
+        consoleTab.textContent = t("settings.requestLogTabConsoleCount", {
+            n: consoleStats().total,
+        });
+}
+
+function setLogView(view) {
+    logView = view === "console" ? "console" : "request";
+    refreshLogTabs();
+    const isConsole = logView === "console";
+    document
+        .getElementById("cc-log-tab-request")
+        ?.classList.toggle("selected", !isConsole);
+    document
+        .getElementById("cc-log-tab-console")
+        ?.classList.toggle("selected", isConsole);
+    const requestBox = document.getElementById("cc-request-log");
+    const consoleBox = document.getElementById("cc-console-log");
+    const tools = document.getElementById("cc-console-tools");
+    if (requestBox) requestBox.hidden = isConsole;
+    if (consoleBox) consoleBox.hidden = !isConsole;
+    if (tools) tools.hidden = !isConsole;
+    document
+        .getElementById("cc-console-privacy")
+        ?.toggleAttribute("hidden", logFilter !== "all");
+    if (isConsole) renderConsoleLog();
+    else renderRequestLog();
+}
+
+function setLogFilter(filter) {
+    logFilter = filter === "all" ? "all" : "focus";
+    document
+        .getElementById("cc-log-filter-focus")
+        ?.classList.toggle("selected", logFilter === "focus");
+    document
+        .getElementById("cc-log-filter-all")
+        ?.classList.toggle("selected", logFilter === "all");
+    renderConsoleLog();
+}
+
+async function copyText(text) {
+    try {
+        await navigator.clipboard.writeText(text);
+        return true;
+    } catch {
+        /* 手机上多半是 http 页面，clipboard 用不了，走下面的降级 */
+    }
+    try {
+        const area = document.createElement("textarea");
+        area.value = text;
+        area.setAttribute("readonly", "readonly");
+        area.style.position = "fixed";
+        area.style.left = "-9999px";
+        area.style.top = "0";
+        document.body.appendChild(area);
+        area.select();
+        area.setSelectionRange(0, text.length);
+        const ok = document.execCommand("copy");
+        area.remove();
+        return ok === true;
+    } catch {
+        return false;
+    }
+}
+
+/** 复制也失败时，把文本摊在卡片里让用户长按 */
+function showManualCopy(text) {
+    const host = document.getElementById("cc-console-log");
+    if (!host) return;
+    const area = document.createElement("textarea");
+    area.className = "cc-log-manual";
+    area.value = text;
+    area.setAttribute("readonly", "readonly");
+    host.textContent = "";
+    host.appendChild(area);
+    host.hidden = false;
+    try {
+        area.focus();
+        area.select();
+    } catch {
+        /* 忽略 */
+    }
+    notify("warning", t("settings.diagnosticsManual"));
+}
+
+function buildDiagnostics() {
+    const now = new Date();
+    const p = (n) => String(n).padStart(2, "0");
+    const header = `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())} ${p(now.getHours())}:${p(now.getMinutes())}:${p(now.getSeconds())}`;
+    return formatDiagnostics({
+        version: VERSION,
+        header,
+        requestText: formatRequestLog(),
+        all: logFilter === "all",
+    });
+}
+
 function bindRequestLog() {
+    document
+        .getElementById("cc-log-tab-request")
+        ?.addEventListener("click", () => setLogView("request"));
+    document
+        .getElementById("cc-log-tab-console")
+        ?.addEventListener("click", () => setLogView("console"));
+    document
+        .getElementById("cc-log-filter-focus")
+        ?.addEventListener("click", () => setLogFilter("focus"));
+    document
+        .getElementById("cc-log-filter-all")
+        ?.addEventListener("click", () => setLogFilter("all"));
     document
         .getElementById("cc-request-log-copy")
         ?.addEventListener("click", async () => {
-            const text = formatRequestLog();
-            if (!text) {
-                notify("warning", t("settings.requestLogEmpty"));
-                return;
-            }
-            try {
-                await navigator.clipboard.writeText(text);
-                notify("success", t("settings.requestLogCopied"));
-            } catch {
-                notify("error", t("settings.requestLogCopyFailed"));
-            }
+            const text = buildDiagnostics();
+            const ok = await copyText(text);
+            if (ok) notify("success", t("settings.diagnosticsCopied"));
+            else showManualCopy(text);
         });
     document
         .getElementById("cc-request-log-clear")
         ?.addEventListener("click", () => {
             clearRequestLog();
+            clearConsoleLog();
             renderRequestLog();
+            renderConsoleLog();
+            notify("success", t("settings.requestLogCleared"));
         });
-    renderRequestLog();
+    setLogView("request");
+    setLogFilter("focus");
 }
 
 /* ===== Injection status line (summary page) ===== */
@@ -778,6 +915,50 @@ function renderRequestLog() {
                 msg.textContent = item.message;
                 row.appendChild(msg);
             }
+            box.appendChild(row);
+        });
+}
+
+function renderConsoleLog() {
+    const box = document.getElementById("cc-console-log");
+    if (!box) return;
+    // 上一次复制失败留下的手动复制框，重绘时清掉
+    if (box.querySelector(".cc-log-manual")) box.textContent = "";
+    const stats = consoleStats();
+    const statsEl = document.getElementById("cc-console-stats");
+    if (statsEl) {
+        statsEl.textContent = stats.total
+            ? t("settings.requestLogStats", {
+                  shown: getConsoleLog({ all: logFilter === "all" }).length,
+                  total: stats.total,
+                  errors: stats.errors,
+              })
+            : "";
+    }
+    const list = getConsoleLog({ all: logFilter === "all" });
+    box.textContent = "";
+    if (!list.length) {
+        box.textContent = stats.total
+            ? t("settings.requestLogFiltered")
+            : t("settings.requestLogEmpty");
+        box.classList.add("cc-reqlog-empty");
+        return;
+    }
+    box.classList.remove("cc-reqlog-empty");
+    // 最新的在最上面，和请求那一段方向一致
+    list.slice()
+        .reverse()
+        .forEach((item) => {
+            const row = document.createElement("div");
+            row.className = `cc-console-row cc-console-${item.level}`;
+            const time = document.createElement("span");
+            time.className = "cc-console-time";
+            time.textContent = formatConsoleTime(item.t);
+            const text = document.createElement("span");
+            text.className = "cc-console-text";
+            text.textContent = item.text;
+            row.appendChild(time);
+            row.appendChild(text);
             box.appendChild(row);
         });
 }
@@ -1237,6 +1418,21 @@ const CSS = `
 .cc-reqlog-ok .cc-reqlog-state{color:var(--cc-accent)}
 .cc-reqlog-fail .cc-reqlog-state{color:#e06c6c}
 .cc-reqlog-msg{margin-top:2px;color:var(--cc-text);opacity:.85;word-break:break-all}
+/* 最近请求里的分段与控制台 */
+.cc-log-tabs{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.cc-log-tools{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px}
+.cc-log-tools[hidden]{display:none!important}
+.cc-log-stats{font-size:.76em;color:var(--cc-dim);flex:1 1 100%}
+.cc-consolelog{margin-top:8px;max-height:220px;overflow-y:auto;display:flex;flex-direction:column;gap:3px;font-size:.8em;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;-webkit-overflow-scrolling:touch}
+.cc-console-row{padding:2px 0;line-height:1.45}
+.cc-console-time{color:var(--cc-dim);opacity:.75;font-size:.94em;font-variant-numeric:tabular-nums;margin-right:5px}
+.cc-console-text{color:var(--cc-text);opacity:.9;word-break:break-word}
+.cc-console-error .cc-console-text{color:#e06c6c;opacity:1}
+.cc-console-warn .cc-console-text{color:#f0b35a}
+.cc-console-debug .cc-console-text{opacity:.6}
+.cc-log-privacy{font-size:.76em;color:#f0b35a;margin-top:6px;line-height:1.45}
+.cc-log-privacy[hidden]{display:none!important}
+.cc-log-manual{width:100%;min-height:160px;box-sizing:border-box;padding:8px;border-radius:10px;border:1px solid color-mix(in srgb,var(--cc-border) 60%,transparent);background:var(--cc-field);color:var(--cc-text);font-family:ui-monospace,Menlo,monospace;font-size:.8em;line-height:1.5;resize:vertical}
 .cc-prompt-note{font-size:.84em;line-height:1.5;margin-top:8px}.cc-note-warning{color:#f0b35a}.cc-note-dirty{color:#ffdf80;font-weight:600}
 .cc-segment-meta{font-size:.84em;color:var(--cc-dim);line-height:1.5;margin-bottom:10px}.cc-segment-summary{min-height:160px}
 .cc-inject-row{display:flex;flex-direction:column;gap:4px}

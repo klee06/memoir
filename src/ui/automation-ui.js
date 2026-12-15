@@ -27,6 +27,9 @@ function reasonText(code) {
  * 仪表盘的「下一批」：按参数预测区间，哪怕聊天还没长到那层。
  * 只是展示，不参与选批——真正的选批仍然走 selectAutomaticRange。
  */
+/** 上一次记过的判定指纹，用来避免每次重绘都往控制台刷一行 */
+let lastJudgeKey = "";
+
 /** 执行被拦住的原因文案，只认最近一分钟内的，免得旧原因挂着误导人 */
 const BLOCK_TEXT = {
     "host-busy": "automation.block.hostBusy",
@@ -77,6 +80,21 @@ function renderNextLine(config, messages, ranges) {
             ? t("automation.nextManual")
             : t("automation.nextLabel");
         const range = `<span class="cc-dash-range">${predicted.startFloor}–${predicted.endFloor}</span>`;
+
+        // 判定只在结果变化时记一行，别每次重绘都刷
+        const judgeKey = `${predicted.state}|${predicted.missing ?? ""}|${predicted.startFloor}|${predicted.endFloor}|${size}/${
+            manual ? 1 : Number(config.keepRecent)
+        }`;
+        if (judgeKey !== lastJudgeKey) {
+            lastJudgeKey = judgeKey;
+            console.info(
+                `【Memoir】judge total=${messages.length} next=${predicted.state} ` +
+                    `range=${predicted.startFloor}-${predicted.endFloor} ` +
+                    `missing=${predicted.missing ?? "-"} batch=${size} keep=${
+                        manual ? 1 : Number(config.keepRecent)
+                    } mode=${manual ? "manual" : config.mode}`,
+            );
+        }
 
         // 半自动是手填区间，不需要"还差几楼"，只给一个按默认大小的预估
         if (

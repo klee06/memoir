@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.15.0] - 2026-12-15
+
+### Added
+
+- 「最近请求」改成两段：**请求**（原来的 8 条，字段和样式都没动）和**控制台**（新）。打开时停在请求，控制台那一格带条数，位置固定不会跑。
+- 控制台留最近 200 条，环形覆盖，单条截到 300 字符。**不逐条写盘**：一次总结能刷两百行，逐条 `localStorage.setItem` 才是会卡的环节。只有 error 级和两个全局异常另外存 20 条，500 毫秒合并写一次，刷新后还能看到上次崩在哪。
+- 控制台分两档看：默认「仅插件与错误」，保留 `【Memoir】` 打点、所有 error、`window.onerror`、`unhandledrejection`；另一档「全部原文」不过滤，并在下方提示会带上酒馆和其他插件打印的聊天内容。
+- 「复制诊断」一次给全三段：版本、时间、请求（最近 8 次）、控制台。控制台行带毫秒，方便对时序。复制失败会自动降级成内嵌文本框并全选，手机上长按即可复制——局域网 http 页面下 `navigator.clipboard` 根本不存在，只靠它等于没有。
+- 补了关键打点，每行带字段而不是干巴巴一句话：`judge total=315 next=waiting range=300-314 missing=1 batch=15 keep=1 mode=automatic`、`exec skip=<原因>`、`check start/end result=...`。判定那行按结果去重，不会每次重绘都刷。
+
+### Fixed
+
+- 钩子重复安装：酒馆热重载会重新执行入口文件，缓冲改挂在 `globalThis` 上，`console` 上也打标记，重复安装只包一层，旧缓冲照样读得到，不会一条日志记三遍。
+- `console` 包装保留原函数，先调原生再入库，酒馆自己的控制台输出不受影响；记录本身全程 `try/catch`，日志绝不会反过来把插件搞崩。
+
+### Tests
+
+- 新增 `tests/console-log.test.mjs` 10 例：参数描述（含循环引用）、环形覆盖与顺序、默认档过滤规则、统计与清空、重复装钩子只包一层且原函数照常执行、诊断三段格式与毫秒、空请求占位、`localStorage` 抛错时静默降级。
+- 全量 33 个文件 237 例全绿；i18n 引用 key 432 条，中英缺失 0、多余 0。
+
 ## [2.14.0] - 2026-12-15
 
 ### Fixed

@@ -207,7 +207,7 @@ function registerEventHandlers() {
         const tick = () => {
             checkTimer = null;
             if (Date.now() > checkDeadline) {
-                console.log("【Memoir】等待窗口结束，酒馆仍在忙，先等下一次事件。");
+                console.log("【Memoir】check end result=timeout");
                 return;
             }
             if (automation.host.busy() || automation.busy) {
@@ -223,9 +223,17 @@ function registerEventHandlers() {
             // run() 的首行是同步判定：因为酒馆还在存盘被拦下时，继续等
             if (automation.lastSkip?.code === "host-busy") {
                 checkTimer = setTimeout(tick, CHECK_STEP_MS);
+            } else {
+                console.log(
+                    `【Memoir】check end result=${
+                        automation.lastSkip?.code || "ran"
+                    }`,
+                );
             }
         };
 
+        // 只在真正开一个新窗口时记一行：每次事件都记会把缓冲刷满
+        console.log(`【Memoir】check start structural=${structural}`);
         checkTimer = setTimeout(tick, 100);
     };
 

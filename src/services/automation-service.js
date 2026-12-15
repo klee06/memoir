@@ -34,6 +34,8 @@ let lastSkip = null;
 
 function skip(code) {
     lastSkip = { code, at: Date.now() };
+    // 每一道拦截都留一行带原因的日志，手机上复制诊断时能直接看出卡在哪
+    console.info(`【Memoir】exec skip=${code}`);
     return null;
 }
 
