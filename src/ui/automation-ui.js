@@ -264,6 +264,10 @@ export function mountAutomationUi(service) {
         // 用户点恢复，就是「再信接口一次」：连续失败计数要一起归零，
         // 否则恢复后第一下失败就又停，等于白点。
         runtime.resetGenerationFailures?.();
+        // 次数也要摘掉：恢复后红字还挂着「连续 2 次」，看着像刚点完就又失败了。
+        // 原话留着——它仍是「上次为什么失败」的唯一线索。
+        const lastError = runtime.state().lastError;
+        if (lastError && typeof lastError === "object") delete lastError.count;
         await runtime.manual(async target => {
             Object.assign(runtime.state(), { paused: false, reason: "", status: "waiting" });
             await runtime.actions.saveState(target);
@@ -459,12 +463,38 @@ export function refreshAutomationUi(force = false) {
     const reason = byId("reason");
     const lastError = config.lastError;
     if (reason) {
-        reason.textContent = lastError
-            ? `⚠️ ${t("automation.lastError")}：${lastError.message || lastError.code}`
-            : config.reason
-              ? reasonText(config.reason)
-              : "";
-        reason.style.color = lastError ? "#c0392b" : "";
+        // 三层：手动暂停 > 失败（带次数）> 纯原因码。
+        // 以前 lastError 和 config.reason 是 if/else，暂停原因码永远被
+        // 接口原话盖掉，用户只能看到「signal timed out」却看不出是超时还是
+        // 原文被改。现在原话留主行，原因译名挪到下面一行小字。
+        const pausedByUser = config.paused && config.reason === "user-paused";
+        const times = Number(lastError?.count) || 0;
+        let head = "";
+        let hint = "";
+        if (pausedByUser) {
+            head = reasonText("user-paused");
+        } else if (lastError) {
+            head = `⚠️ ${
+                times >= 2
+                    ? t("automation.lastErrorRepeat", { n: times })
+                    : t("automation.lastError")
+            }：${lastError.message || lastError.code}`;
+            if (config.paused && config.reason) {
+                hint = `${t("automation.pausedReason")}：${reasonText(config.reason)}`;
+            }
+        } else if (config.reason) {
+            head = reasonText(config.reason);
+        }
+        reason.textContent = "";
+        if (head) reason.appendChild(document.createTextNode(head));
+        if (hint) {
+            const more = document.createElement("span");
+            more.className = "cc-reason-hint";
+            more.textContent = hint;
+            reason.appendChild(more);
+        }
+        // 手动暂停不是故障，不上红字
+        reason.style.color = lastError && !pausedByUser ? "#c0392b" : "";
     }
     const settings = getSettings();
     // 这里以前直接拼 main-archive / none / independent-api，用户看不出是什么

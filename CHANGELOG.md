@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.15.12] - 2026-12-16
+
+### Changed
+
+- **暂停文案说清「第几次」。** 2.15.10 是「连续两次才暂停」，文案却一直写「上次自动总结失败」，读起来像偶发。现在 `lastError` 多带一个 `count`，连续那档显示「连续 2 次自动总结失败：<接口原话>」，单次和确定性失败仍是「上次」。弹窗同步写成「总结 X 楼 ~ Y 楼 失败（连续 2 次，已暂停）：…」。
+- **暂停原因不再被接口原话吞掉。** 原来 `lastError` 和 `config.reason` 是 `if/else`，生成类失败一定有 `lastError`，于是 `timeout` / `source-changed` 这些中文译名永远显示不出来。现在原话留主行，原因译名作为第二行小字：「停下来的原因：总结接口长时间没有响应……」。手动暂停单独一档，不挂红字。
+- **点恢复时摘掉次数。** 恢复后红字还挂着「连续 2 次」看着像刚点完就又失败了；原话保留，它仍是「上次为什么失败」的唯一线索。
+- **控制台把连续重复收成一行。** 默认档「仅插件与错误」里几乎全是 `judge` / `收到执行指令` / `check start` 这类同文打点，一次故障能刷几十行。现在相邻且 `level + text` 完全相同的合成一行，显示 `05:01:52 → 05:04:23` 与 `×N` 徽标；中间插了别的行就断开的，不跨行合并。统计行随之变成「显示 20 条（折叠后 3 行）/ 共 200 条」。
+
+### Note
+
+- 折叠**只在渲染层**。缓冲那 200 条一条不改，`formatConsoleLog()` / `formatDiagnostics()` 输出仍是逐条原文——复制出去的是证据，不是摘要。
+
 ## [2.15.11] - 2026-12-16
 
 ### Changed

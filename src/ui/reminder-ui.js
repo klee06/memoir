@@ -339,8 +339,10 @@ export function notifySummaryStatus(status, payload = {}) {
     } else if (status === "failed") {
         const reasonText = payload.reason || "未知错误";
         const codeText = payload.code ? ` [错误代码: ${payload.code}]` : "";
+        // 连续两次才暂停的那档要说清「这不是偶发」，否则看着像一次抽风就停了
+        const times = Number(payload.count) >= 2 ? `（连续 ${payload.count} 次，已暂停）` : "";
         title = "Memoir 自动化失败";
-        message = `总结 ${rangeText} 失败：${reasonText}${codeText}`;
+        message = `总结 ${rangeText} 失败${times}：${reasonText}${codeText}`;
         type = "error";
     } else if (status === "success") {
         if (payload.mode === "draft") {

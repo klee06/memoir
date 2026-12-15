@@ -16,6 +16,7 @@ import {
     clearConsoleLog,
     formatConsoleTime,
     formatDiagnostics,
+    groupConsoleEntries,
 } from "../services/console-log-service.js";
 import { VERSION } from "../version.js";
 import { bindFilterRulesUi } from "./filter-rules-ui.js";
@@ -938,23 +939,53 @@ function renderRequestLog() {
         });
 }
 
+/** 折叠后的时间跨度：同一天只写时分秒，跨天补日期，免得 23:59 → 00:03 像倒流 */
+function formatConsoleSpan(first, last) {
+    const a = new Date(first);
+    const b = new Date(last);
+    if (!Number.isFinite(a.getTime()) || !Number.isFinite(b.getTime())) return "";
+    const p = (n) => String(n).padStart(2, "0");
+    const clock = (d) =>
+        `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+    const day = (d) => `${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+    const sameDay =
+        a.getFullYear() === b.getFullYear() &&
+        a.getMonth() === b.getMonth() &&
+        a.getDate() === b.getDate();
+    return sameDay
+        ? `${clock(a)} → ${clock(b)}`
+        : `${day(a)} ${clock(a)} → ${day(b)} ${clock(b)}`;
+}
+
 function renderConsoleLog() {
     const box = document.getElementById("cc-console-log");
     if (!box) return;
     // 上一次复制失败留下的手动复制框，重绘时清掉
     if (box.querySelector(".cc-log-manual")) box.textContent = "";
     const stats = consoleStats();
+    const list = getConsoleLog({ all: logFilter === "all" });
+    // 只在渲染层折叠：缓冲一条不动，复制诊断仍是逐条原文
+    const groups = groupConsoleEntries(list);
     const statsEl = document.getElementById("cc-console-stats");
     if (statsEl) {
-        statsEl.textContent = stats.total
-            ? t("settings.requestLogStats", {
-                  shown: getConsoleLog({ all: logFilter === "all" }).length,
-                  total: stats.total,
-                  errors: stats.errors,
-              })
-            : "";
+        if (!stats.total) {
+            statsEl.textContent = "";
+        } else if (groups.length < list.length) {
+            // 折叠后行数少了，不说明一句会像丢了日志
+            statsEl.textContent = t("settings.requestLogStatsFolded", {
+                shown: list.length,
+                rows: groups.length,
+                total: stats.total,
+                errors: stats.errors,
+            });
+        } else {
+            statsEl.textContent = t("settings.requestLogStats", {
+                shown: list.length,
+                total: stats.total,
+                errors: stats.errors,
+            });
+        }
     }
-    const list = getConsoleLog({ all: logFilter === "all" });
     box.textContent = "";
     if (!list.length) {
         box.textContent = stats.total
@@ -964,19 +995,29 @@ function renderConsoleLog() {
         return;
     }
     box.classList.remove("cc-reqlog-empty");
-    // 最新的在最上面，和请求那一段方向一致
-    list.slice()
+    // 最新的在最上面，和请求那一段方向一致；分组要按时间升序做完再整体反向
+    groups
+        .slice()
         .reverse()
         .forEach((item) => {
             const row = document.createElement("div");
             row.className = `cc-console-row cc-console-${item.level}`;
             const time = document.createElement("span");
             time.className = "cc-console-time";
-            time.textContent = formatConsoleTime(item.t);
+            time.textContent =
+                item.count > 1
+                    ? formatConsoleSpan(item.t, item.last)
+                    : formatConsoleTime(item.t);
+            row.appendChild(time);
+            if (item.count > 1) {
+                const badge = document.createElement("span");
+                badge.className = "cc-console-count";
+                badge.textContent = `×${item.count}`;
+                row.appendChild(badge);
+            }
             const text = document.createElement("span");
             text.className = "cc-console-text";
             text.textContent = item.text;
-            row.appendChild(time);
             row.appendChild(text);
             box.appendChild(row);
         });
@@ -1363,7 +1404,7 @@ const CSS = `
 .cc-page[data-cc-page="workspace"]>.cc-group+.cc-card{margin-top:12px}.cc-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}.cc-card-head strong{font-size:13.5px;font-weight:600;letter-spacing:.01em}
 /* 块与块之间只有一种间距：12px（原先基础卡 10、组合 12、手机例外 10 三档并存） */
 .cc-card+.cc-card{margin-top:12px}
-#cc-automation-options{margin-top:10px}#cc-automation-hide-row{margin-top:10px}#cc-automation-profile{overflow-wrap:anywhere;margin-top:10px}#cc-automation-status{margin-bottom:10px}#cc-automation-reason:empty{display:none}.cc-modal [hidden]{display:none!important}
+#cc-automation-options{margin-top:10px}#cc-automation-hide-row{margin-top:10px}#cc-automation-profile{overflow-wrap:anywhere;margin-top:10px}#cc-automation-status{margin-bottom:10px}#cc-automation-reason:empty{display:none}#cc-automation-reason .cc-reason-hint{display:block;margin-top:2px;font-size:.9em;opacity:.72;font-weight:400;color:var(--cc-dim)}.cc-modal [hidden]{display:none!important}
 #cc-automation-toggle{width:36px;min-height:36px;color:var(--cc-text);background:none;border:0;padding:0;flex-shrink:0}
 .cc-automation-title{display:flex;align-items:center;gap:10px;min-width:0}.cc-automation-title .cc-btn{flex-shrink:0}
 .cc-help-overlay{position:absolute;inset:0;z-index:12;display:flex;flex-direction:column;min-height:0;background:var(--cc-bg);color:var(--cc-text);border-radius:inherit;overflow:hidden}
@@ -1445,7 +1486,8 @@ const CSS = `
 .cc-log-stats{font-size:.76em;color:var(--cc-dim);flex:1 1 100%}
 .cc-consolelog{margin-top:8px;max-height:220px;overflow-y:auto;display:flex;flex-direction:column;gap:3px;font-size:.8em;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;-webkit-overflow-scrolling:touch}
 .cc-console-row{padding:2px 0;line-height:1.45}
-.cc-console-time{color:var(--cc-dim);opacity:.75;font-size:.94em;font-variant-numeric:tabular-nums;margin-right:5px}
+.cc-console-time{color:var(--cc-dim);opacity:.75;font-size:.94em;font-variant-numeric:tabular-nums;margin-right:5px;white-space:nowrap}
+.cc-console-count{display:inline-block;margin-right:6px;padding:0 5px;border-radius:6px;font-size:.86em;font-weight:700;line-height:1.5;color:var(--cc-text);background:color-mix(in srgb,var(--cc-dim) 22%,transparent);vertical-align:1px}
 .cc-console-text{color:var(--cc-text);opacity:.9;word-break:break-word}
 .cc-console-error .cc-console-text{color:#e06c6c;opacity:1}
 .cc-console-warn .cc-console-text{color:#f0b35a}

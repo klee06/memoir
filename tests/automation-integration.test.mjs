@@ -411,6 +411,8 @@ test("read failures give up after one retry without pausing", async () => {
     // 放弃时要留痕：手机上翻不到控制台，一句提示都不给就成了静默失效
     assert.equal(f.state.lastError?.code, "read-timeout");
     assert.ok(f.state.lastError?.message, "提示文案不应为空");
+    // 读盘失败不是「连续两次接口失败」，不能带次数，否则文案会写成「连续 2 次自动总结失败」
+    assert.equal(f.state.lastError?.count, undefined);
 });
 
 test("一次生成失败不暂停，连续第二次才停", async () => {
@@ -432,6 +434,8 @@ test("一次生成失败不暂停，连续第二次才停", async () => {
     // 连续第二次才认定「接口真的不行」
     assert.equal(f.state.paused, true);
     assert.equal(f.state.status, "paused");
+    // 面板要能说清「这是第几次」：文案靠这个数字决定写「上次失败」还是「连续 2 次」
+    assert.equal(f.state.lastError?.count, 2);
     runtime.cancel();
 });
 

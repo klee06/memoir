@@ -285,6 +285,44 @@ export function formatConsoleLog({ all = false } = {}) {
 }
 
 /**
+ * 渲染用的折叠：把「连续相邻且级别与正文都一样」的条目并成一条。
+ *
+ * 只给界面看，缓冲里那 200 条一条都不动——复制诊断拿到的仍是逐条原文，
+ * 发出去的是证据，不能是摘要。
+ *
+ * 三条边界：
+ * - 只在相邻条目之间合，中间插了别的行就断开（交错顺序本身是信息）；
+ * - 级别不同不合（否则 warn 行会被染成 log 的灰色）；
+ * - 首末时间取组内最小/最大，不依赖数组顺序（渲染时整份要反向）。
+ *
+ * @param {Array<{t:number, level:string, text:string}>} list 按时间升序的条目
+ * @returns {Array<{t:number, last:number, level:string, text:string, count:number}>}
+ */
+export function groupConsoleEntries(list = []) {
+    const groups = [];
+    let current = null;
+    for (const item of Array.isArray(list) ? list : []) {
+        if (!item) continue;
+        const t = Number(item.t) || 0;
+        const level = String(item.level || "log");
+        const text = String(item.text ?? "");
+        if (
+            current &&
+            current.level === level &&
+            current.text === text
+        ) {
+            current.count += 1;
+            if (t < current.t) current.t = t;
+            if (t > current.last) current.last = t;
+            continue;
+        }
+        current = { t, last: t, level, text, count: 1 };
+        groups.push(current);
+    }
+    return groups;
+}
+
+/**
  * 拼成一段能直接发给别人的诊断文本。请求那一段由调用方算好传进来，
  * 这里不 import 请求日志，避免两个服务互相依赖。
  */

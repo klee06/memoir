@@ -1311,11 +1311,18 @@ export function createAutomationService({
                 config.paused = true;
                 config.reason = failureCode;
                 config.status = "paused";
+                // 次数只对「连续两次」那档有意义：确定性失败（原文被改、
+                // 设置被改、注入不可用）重试一百次结果一样，count 留空，
+                // 文案仍是「上次自动总结失败」，不至于说成「连续 1 次」。
+                if (config.lastError && generationFailures >= 2) {
+                    config.lastError.count = generationFailures;
+                }
                 // 👇 小熊猫的通知代码！
                 if (!aborted) {
                     notifySummaryStatus("failed", {
                         reason: config.lastError.message,
                         code: config.lastError.code,
+                        count: config.lastError.count,
                     });
                 }
                 // 只有"真的生成了但没确认"这种情况才值得再对一次账。
