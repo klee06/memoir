@@ -190,28 +190,71 @@ function stackFor(chatKey) {
     return stack;
 }
 
+/**
+ * 历史里的一格是不是当前内容的「前身」——同一时间线往后长出来的。
+ * 自动采纳就是这种形状：正文在原样后面追加一段，区间按楼层顺序往后接。
+ * 只比楼层起止，不比标题序号：采纳时会重排 index/title，那是显示层的事。
+ */
+function isPrefixDoc(before, after) {
+    if (!before || !after) return false;
+    const prev = String(before.summary || "");
+    const next = String(after.summary || "");
+    if (!prev) return true;
+    if (!next.startsWith(prev)) return false;
+    const prevRanges = before.ranges || [];
+    const nextRanges = after.ranges || [];
+    if (prevRanges.length > nextRanges.length) return false;
+    return prevRanges.every((range, i) => {
+        const other = nextRanges[i];
+        return (
+            other &&
+            Number(other.startMes) === Number(range.startMes) &&
+            Number(other.endMes) === Number(range.endMes)
+        );
+    });
+}
+
+/**
+ * 把持久化的历史接回来。分三档，别一律清空：
+ *   1. 当前内容正好是历史里的某一格 —— 撤回后刷新，指针跟过去，别重开一条线；
+ *   2. 栈顶是当前内容的前身 —— 刷新期间自动采纳又推进了一步，接着往上记；
+ *   3. 都不是 —— 切了分支 / 融合压段 / 别的标签页整段改写，清空最安全。
+ * 以前只有第 1 档和第 3 档，于是「刷新 → 自动采纳先跑完」会把整段历史作废，
+ * 撤销和重做一起变灰。
+ */
+function adoptPersisted(key, stack, restored) {
+    const live = readDoc();
+    const liveKey = docKey(live);
+    const same = restored.entries.findIndex(
+        (entry) => docKey(entry.doc) === liveKey,
+    );
+    if (same >= 0) {
+        stack.entries = restored.entries;
+        stack.index = same;
+        persist(stack);
+        return;
+    }
+    const top = restored.entries[restored.index];
+    if (top && isPrefixDoc(top.doc, live)) {
+        stack.entries = restored.entries;
+        stack.index = restored.index;
+        pushDoc(stack, live, "外部改动");
+        return;
+    }
+    const store = storage();
+    try {
+        store?.removeItem(STORAGE_PREFIX + key);
+    } catch {
+        /* ignore */
+    }
+}
+
 export function ensureHistory() {
     const key = getCurrentChatKey();
     const stack = stackFor(key);
     if (!stack.entries.length) {
         const restored = loadPersisted(key);
-        if (restored) {
-            // "漂移"只可能活在当前这一页里；刷新/换版本之后对不上，
-            // 说明这是上一段会话留下的历史，直接作废（否则第一次撤销
-            // 会突然跳到一个你没见过的中间状态，看起来像丢了总结）。
-            const top = restored.entries[restored.index];
-            if (top && docKey(top.doc) === docKey(readDoc())) {
-                stack.entries = restored.entries;
-                stack.index = restored.index;
-            } else {
-                const store = storage();
-                try {
-                    store?.removeItem(STORAGE_PREFIX + key);
-                } catch {
-                    /* ignore */
-                }
-            }
-        }
+        if (restored) adoptPersisted(key, stack, restored);
     }
     if (!stack.entries.length) {
         stack.entries.push({
