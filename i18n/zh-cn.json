@@ -1,5 +1,8 @@
 {
   "extensionName": "古法 Memoir",
+  "theme.candyPink": "粉苹果",
+  "theme.candyCaramel": "焦糖苹果",
+  "theme.candyGreen": "青苹果",
   "workspace.title": "工作台",
   "workspace.desc": "选定楼层区间，一键生成总结，确认后自动注入。",
   "workspace.rangeStart": "从哪层开始",

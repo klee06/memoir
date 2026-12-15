@@ -181,3 +181,36 @@ test("localStorage 不可用时静默降级，不抛错", () => {
         configurable: true,
     });
 });
+
+test("持久化只留自家条目，外部空壳错误不落盘", async () => {
+    const saved = globalThis.localStorage;
+    const store = new Map();
+    Object.defineProperty(globalThis, "localStorage", {
+        value: {
+            getItem: (k) => (store.has(k) ? store.get(k) : null),
+            setItem: (k, v) => store.set(k, String(v)),
+            removeItem: (k) => store.delete(k),
+        },
+        configurable: true,
+    });
+    try {
+        reset();
+        pushConsoleEntry({ level: "error", text: "Error: {}", source: "console" });
+        pushConsoleEntry({ level: "error", text: "【Memoir】自家失败", source: "console" });
+        pushConsoleEntry({ level: "error", text: "window.onerror: boom", source: "error" });
+        await new Promise((r) => setTimeout(r, 700));
+        const raw = store.get("memoir:consoleLog:v1") || "[]";
+        const texts = JSON.parse(raw).map((x) => x.text);
+        assert.ok(!texts.includes("Error: {}"), "外部空壳错误不该占配额");
+        assert.ok(texts.includes("【Memoir】自家失败"), "自家 error 要留");
+        assert.ok(
+            texts.some((t) => t.startsWith("window.onerror")),
+            "全局崩溃不按前缀判断，要留",
+        );
+    } finally {
+        Object.defineProperty(globalThis, "localStorage", {
+            value: saved,
+            configurable: true,
+        });
+    }
+});

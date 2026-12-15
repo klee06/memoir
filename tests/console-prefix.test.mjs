@@ -11,12 +11,17 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const SRC = fileURLToPath(new URL("../src/", import.meta.url));
+const REPO = fileURLToPath(new URL("../", import.meta.url));
+// 从仓库根扫，别再只扫 src/：入口 index.js 就在根上，写一行 console.error
+// 以前的守卫根本看不见。node_modules 和 backups 里是第三方与历史快照，
+// 扫进去只会误报。
+const SKIP = new Set(["node_modules", "backups", ".git", "tests", "docs", ".github"]);
 const CALL = /console\.(error|warn)\s*\(/g;
 const PREFIXED = /^(["'`])\s*【Memoir】/;
 
 function walk(dir, out = []) {
     for (const name of readdirSync(dir)) {
+        if (SKIP.has(name)) continue;
         const full = join(dir, name);
         if (statSync(full).isDirectory()) walk(full, out);
         else if (name.endsWith(".js")) out.push(full);
@@ -25,12 +30,12 @@ function walk(dir, out = []) {
 }
 
 function relative(full) {
-    return full.slice(SRC.length).replace(/\\/g, "/");
+    return full.slice(REPO.length).replace(/\\/g, "/");
 }
 
 function scan() {
     const offenders = [];
-    const files = walk(SRC);
+    const files = walk(REPO);
     for (const full of files) {
         const text = readFileSync(full, "utf8");
         CALL.lastIndex = 0;
@@ -53,7 +58,7 @@ test("所有 console.error / console.warn 首参数都带 【Memoir】 前缀", 
 
 test("源码里不再出现小写的 [memoir] 前缀", () => {
     const hits = [];
-    for (const full of walk(SRC)) {
+    for (const full of walk(REPO)) {
         const text = readFileSync(full, "utf8");
         if (text.includes("[memoir]")) hits.push(relative(full));
     }

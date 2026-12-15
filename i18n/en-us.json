@@ -1,5 +1,8 @@
 {
   "extensionName": "Memoir",
+  "theme.candyPink": "Pink Apple",
+  "theme.candyCaramel": "Caramel Apple",
+  "theme.candyGreen": "Green Apple",
   "workspace.title": "Workspace",
   "workspace.desc": "Select a floor range, generate a summary, confirm to inject.",
   "workspace.rangeStart": "Start From",

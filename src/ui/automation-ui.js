@@ -131,11 +131,12 @@ function renderNextLine(config, messages, ranges) {
             case "ready": {
                 // 判据说"可以开始"，但实际执行可能正卡在某道门上（酒馆还在存盘、
                 // 上一批没跑完、有草稿等）。把原因挂在同一行，手机上也能看见。
+                // 胶囊只包"可以开始"，拦截原因跟在后面当普通提示，别一起变重。
                 const note = blockNote(runtime?.lastSkip);
-                const text = note
-                    ? `${t("automation.nextReady")} · ${note}`
-                    : t("automation.nextReady");
-                el.innerHTML = `${label} ${range} <span class="cc-dash-note${note ? " is-warn" : ""}">${text}</span>`;
+                const why = note
+                    ? ` <span class="cc-dash-note is-warn">· ${note}</span>`
+                    : "";
+                el.innerHTML = `${label} ${range} <span class="cc-dash-ready">${t("automation.nextReady")}</span>${why}`;
                 return;
             }
             case "waiting":

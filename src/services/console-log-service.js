@@ -136,7 +136,14 @@ export function isImportant(entry) {
 function persistErrors() {
     const state = bucket();
     try {
-        const errors = snapshot().filter(isImportant).slice(-ERROR_PERSIST_MAX);
+        // 只落自家条目：带【Memoir】前缀的，或者两个全局异常钩子抓到的。
+        // 别的扩展 console.error 出来的东西（比如外面常见的 `Error: {}`）
+        // 落盘只会在每次刷新后回来占配额，还查不到任何信息。
+        const keepMine = (item) =>
+            item.source === "error" ||
+            item.source === "rejection" ||
+            String(item.text || "").startsWith("【Memoir】");
+        const errors = snapshot().filter(keepMine).slice(-ERROR_PERSIST_MAX);
         storage()?.setItem(STORAGE_KEY, JSON.stringify(errors));
     } catch {
         /* 存不下就只留内存 */

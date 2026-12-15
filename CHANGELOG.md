@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.15.3] - 2026-12-16
+
+### Fixed
+
+- **进度条满格看不出变化。** 一直以为是光晕画得不够亮，实际是 `.cc-dash-bar` 的 `overflow:hidden` 把子元素 `i` 的 `box-shadow` 整个裁掉了，光晕从来没显示过。现在父容器不再裁剪，条高从 4px 提到 6px，满格时挂一次 `.42s` 的 `cc-ready-flash`：起手近白加 22px 光晕，落到实色加 10px 光晕。只在 `data-state` 变成 `ready` 的那一下闪一次，不循环、不位移，重绘不会反复闪。
+- **「可以开始」比「还差几楼」还不显眼。** 满格态用的是 `cc-dash-note` 的暗灰，比等待态的橙色 `is-warn` 还弱，状态层级整反了。现在满格改走新的 `.cc-dash-ready` 轻胶囊：`accent` 文字加深 16%、10% 底色、4px 内距、`500` 字重，字号仍是 `0.88em`（和旁边两行完全同号，视觉上显大是胶囊本身撑出来的）。拦截原因另起一行跟在后面，不再挤进胶囊。
+- **持久化配额被别的扩展占掉。** `persistErrors()` 原来按 `isImportant` 过滤，任何扩展吐的 `Error: {}` 都能落盘，刷新后还回来。现在只留自家条目：`source` 是 `error` / `rejection` 的全局崩溃，或正文以 `【Memoir】` 开头的行。外部的空壳错误不再落盘。
+
+### Changed
+
+- **主题表精简到 7 项。** 删掉 `slate` / `mocha` / `rose` / `snow` 四个接近的灰调主题，新增三款苹果：`candyPink`（粉苹果 `#b85a72`）、`candyCaramel`（焦糖苹果 `#b4633a`）、`candyGreen`（青苹果 `#6e9e5c`）。配色逻辑是**果肉铺面积、果皮只点重点**：`bg` / `surface` / `field` 三层用同色系奶白，`accent` 只出现在标签、按钮边、进度条、胶囊这些关键处，不做整屏染色。
+- 三款苹果的 `accent` 取的是「既能做填充也能当文字」的中深档，不做「填充色 + 文字色」两个变量。原因是 `var(--cc-accent)` 在 `panel.js` 里有 52 处引用，逐个判断填充还是文字漏一个就花，调一个色值达到同样效果。
+- 主题小样从二段渐变改成三段色带（`surface` / `bg` / `accent` 各三分之一），因为三款苹果的底都是奶白，旧小样在设置页里分辨不出来。
+- `applyTheme` 加了回落：设置里存着已删除的主题 id 时静默切到 `auto` 并写回，不会白屏也不会留空。
+
+### Tests
+
+- `tests/theme-set.test.mjs` 新增 4 例：四个旧主题确实不在册、三款苹果在册且中英标签齐全、小样是三段色带、已删主题回落到 `auto`。
+- `tests/console-log.test.mjs` 新增 1 例：外部空壳错误不落盘，自家 `【Memoir】` 行和全局崩溃要留。
+- `tests/console-prefix.test.mjs` 的扫描起点从 `src/` 提到仓库根，`index.js` 也在守卫范围内（`node_modules` / `backups` / `.git` / `tests` / `docs` / `.github` 跳过）。
+- 全量 37 个文件 262 例全绿；i18n 432 key 无缺失。
+
 ## [2.15.2] - 2026-12-15
 
 ### Changed

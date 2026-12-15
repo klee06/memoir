@@ -48,17 +48,6 @@ const THEMES = {
         accentSoft:
             "color-mix(in srgb, var(--SmartThemeQuoteColor, #e4b35d) 16%, transparent)",
     },
-    // ... 后面保留你的 slate、ocean 等不变,
-    slate: {
-        bg: "#182028",
-        surface: "#232d39",
-        fieldBg: "#121920",
-        border: "#435366",
-        text: "#eef3f7",
-        dim: "#9eb0c3",
-        accent: "#e4b35d",
-        accentSoft: "rgba(228,179,93,.16)",
-    },
     ocean: {
         bg: "#0d1721",
         surface: "#152534",
@@ -69,36 +58,6 @@ const THEMES = {
         accent: "#69b8ff",
         accentSoft: "rgba(105,184,255,.16)",
     },
-    mocha: {
-        bg: "#1a1412",
-        surface: "#2e231d",
-        fieldBg: "#140f0c",
-        border: "#5e4b3e",
-        text: "#f2e8e0",
-        dim: "#9e8878",
-        accent: "#c09070",
-        accentSoft: "rgba(192,144,112,.18)",
-    },
-    rose: {
-        bg: "#1d1821",
-        surface: "#3a2f3a",
-        fieldBg: "#16111a",
-        border: "#756277",
-        text: "#f6edf3",
-        dim: "#af95a3",
-        accent: "#d28faf",
-        accentSoft: "rgba(210,143,175,.18)",
-    },
-    snow: {
-        bg: "#f4f2ea",
-        surface: "#faf8f2",
-        fieldBg: "#fffdf7",
-        border: "#d4ccbd",
-        text: "#2e2a24",
-        dim: "#73695b",
-        accent: "#786a56",
-        accentSoft: "rgba(120,106,86,.14)",
-    },
     frost: {
         bg: "#d8e6ef",
         surface: "#e5f0f6",
@@ -108,6 +67,41 @@ const THEMES = {
         dim: "#617b8d",
         accent: "#5d9fd6",
         accentSoft: "rgba(93,159,214,.16)",
+    },
+    // 苹果主题：果肉铺面积（bg/surface/field 三层奶白），果皮只点重点（accent）。
+    // accent 同时承担填充与文字两种角色，所以取的是"既能做底也能当字"的中深档。
+    candyPink: {
+        labelKey: "theme.candyPink",
+        bg: "#fbf0ef",
+        surface: "#fffbfa",
+        fieldBg: "#ffffff",
+        border: "#efd3d2",
+        text: "#3d2a2e",
+        dim: "#96797e",
+        accent: "#b85a72",
+        accentSoft: "rgba(184,90,114,.12)",
+    },
+    candyCaramel: {
+        labelKey: "theme.candyCaramel",
+        bg: "#f7eee2",
+        surface: "#fffcf5",
+        fieldBg: "#ffffff",
+        border: "#e6d2bc",
+        text: "#3b2c22",
+        dim: "#8f7a66",
+        accent: "#b4633a",
+        accentSoft: "rgba(180,99,58,.12)",
+    },
+    candyGreen: {
+        labelKey: "theme.candyGreen",
+        bg: "#eff5ea",
+        surface: "#fcfefa",
+        fieldBg: "#ffffff",
+        border: "#d3e3c8",
+        text: "#2f3a2a",
+        dim: "#7c8c74",
+        accent: "#6e9e5c",
+        accentSoft: "rgba(110,158,92,.13)",
     },
 };
 
@@ -187,9 +181,19 @@ export function setTriggerVisible(v) {
 function applyTheme(id) {
     const modal = document.getElementById(ID.modal);
     if (!modal) return;
+    // 主题被删掉（旧版本用过 slate 之类）就静默回落到 auto 并写回设置，
+    // 否则每次加载都拿一个不存在的 id 空转一次。
+    const wanted = THEMES[id] ? id : "auto";
+    if (wanted !== id) {
+        try {
+            updateSettings({ themeId: wanted });
+        } catch {
+            /* 写不进去也只影响这一屏，不打断渲染 */
+        }
+    }
     const trigger = document.getElementById(ID.trigger);
-    currentThemeId = id;
-    const p = THEMES[id];
+    currentThemeId = wanted;
+    const p = THEMES[wanted];
     if (!p) {
         modal.removeAttribute("style");
         if (trigger) {
@@ -303,11 +307,15 @@ function summaryPage() {
 function settingsPage() {
     const tb = Object.keys(THEMES)
         .map((id) => {
-            const label =
-                id === "auto" ? "Auto" : id[0].toUpperCase() + id.slice(1);
             const p = THEMES[id];
+            const label =
+                (p?.labelKey && t(p.labelKey)) ||
+                p?.label ||
+                (id === "auto" ? "Auto" : id[0].toUpperCase() + id.slice(1));
+            // 三段色带：果肉面 → 底色 → 强调色。只给 surface→bg 的渐变会让
+            // 三款苹果看起来一模一样（底都是奶白），必须把 accent 露出来。
             const sw = p
-                ? `background:linear-gradient(135deg,${p.surface},${p.bg});border:1px solid ${p.border};`
+                ? `background:linear-gradient(180deg,${p.surface} 0 34%,${p.bg} 34% 67%,${p.accent} 67% 100%);border:1px solid ${p.border};`
                 : `background:transparent;border:1px dashed currentColor;`;
             return `<button class="cc-theme-btn${currentThemeId === id ? " active" : ""}" data-theme="${id}"><span class="cc-theme-swatch" style="${sw}"></span><span class="cc-theme-label">${label}</span></button>`;
         })
@@ -1590,14 +1598,22 @@ const CSS = `
 .cc-dash-range{font-weight:700;font-variant-numeric:tabular-nums;color:var(--cc-accent)}
 .cc-dash-note{color:var(--cc-dim)}
 .cc-dash-note.is-warn{color:#c9973f}
+/* 满格那一句要比"还差几楼"更重：浅底胶囊、字重回到 500、字号不动。
+   字号一直是 0.88em，显大的是字重和内距撑出来的体积。 */
+.cc-dash-ready{display:inline-block;padding:0 4px;border-radius:5px;background:color-mix(in srgb,var(--cc-accent) 10%,transparent);color:color-mix(in srgb,var(--cc-accent) 84%,#000);font-weight:500}
 .cc-dash-next-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px}
 .cc-dash-total{font-size:.74em;color:var(--cc-dim);font-variant-numeric:tabular-nums;white-space:nowrap}
 .cc-dash-meter{display:flex;align-items:center;margin-top:8px}
 .cc-dash-meter .cc-dash-bar{flex:1 1 auto;min-width:0}
-.cc-dash-bar{height:4px;border-radius:999px;background:color-mix(in srgb,var(--cc-border) 45%,transparent);overflow:hidden}
+.cc-dash-bar{height:6px;border-radius:999px;background:color-mix(in srgb,var(--cc-border) 45%,transparent)}
 .cc-dash-bar>i{display:block;position:relative;height:100%;width:0;border-radius:999px;background:var(--cc-accent);transition:width .35s ease,background .25s ease,box-shadow .25s ease}
 .cc-dash-bar>i[data-state="waiting"]{background:color-mix(in srgb,var(--cc-accent) 70%,transparent)}
-.cc-dash-bar>i[data-state="ready"]{background:var(--cc-accent);box-shadow:0 0 8px color-mix(in srgb,var(--cc-accent) 45%,transparent)}
+/* 满格要一次性「亮起来」：峰值 22px 光晕冲到近白，420ms 落到稳态。
+   只播一次、不循环、不位移；data-state 的值不变时浏览器不会重启动画，
+   所以每次重绘不会闪。父容器不能 overflow:hidden，否则子元素的
+   box-shadow 会被整个裁掉——这就是以前"看不到光"的真正原因。 */
+.cc-dash-bar>i[data-state="ready"]{background:var(--cc-accent);box-shadow:0 0 10px color-mix(in srgb,var(--cc-accent) 52%,transparent);animation:cc-ready-flash .42s ease-out 1 both}
+@keyframes cc-ready-flash{0%{background:color-mix(in srgb,var(--cc-accent) 56%,#fff);box-shadow:0 0 22px color-mix(in srgb,var(--cc-accent) 82%,transparent)}100%{background:var(--cc-accent);box-shadow:0 0 10px color-mix(in srgb,var(--cc-accent) 52%,transparent)}}
 .cc-dash-bar>i[data-state="complete"]{background:color-mix(in srgb,var(--cc-border) 95%,transparent);box-shadow:none}
 .cc-dash .cc-actions{margin-top:2px}
 .cc-dash #cc-automation-reason{margin-top:0}
@@ -1824,3 +1840,5 @@ const CSS = `
     .cc-health{padding:10px}
 }
 `;
+
+
