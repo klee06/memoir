@@ -7,7 +7,7 @@ const utils = await import(
     `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`
 );
 
-const { toastShell } = utils;
+const { toastShell, setToastTheme, toastAccentFor } = utils;
 
 test("顶部统一 56px，手机和电脑同一个数", () => {
     for (const isMobile of [true, false]) {
@@ -47,4 +47,46 @@ test("非法色值不炸，原样退回", () => {
     const { lead } = toastShell({ accent: "var(--x)" });
     assert.ok(lead.includes("var(--x)"));
     assert.ok(lead.includes("<svg"));
+});
+
+/* ===== 跟随面板主题 ===== */
+
+test("塞了主题就用面板的 surface→bg 渐变，并带上主题描边", () => {
+    setToastTheme({
+        bg: "#fbf0ef",
+        surface: "#fffbfa",
+        border: "#efd3d2",
+        text: "#3d2a2e",
+    });
+    const { style } = toastShell({ dark: true, accent: "#b8443f" });
+    assert.ok(
+        style.includes("linear-gradient(180deg, #fffbfa 0%, #fbf0ef 100%)"),
+        "底色要和面板卡片同源",
+    );
+    assert.ok(style.includes("border: 1px solid #efd3d2"), "浅底必须靠描边立起来");
+    assert.ok(style.includes("color: #3d2a2e"), "字色跟着主题，不能深底深字");
+    setToastTheme(null);
+});
+
+test("没主题时退回暖白 / 深蓝，不再是那支冷蓝白", () => {
+    setToastTheme(null);
+    const light = toastShell({ dark: false, accent: "#b8443f" }).style;
+    const dark = toastShell({ dark: true, accent: "#f08a84" }).style;
+    assert.ok(light.includes("rgba(253, 249, 248, 0.98)"), "浅色档已换成暖白");
+    assert.equal(light.includes("226, 235, 246"), false, "冷蓝白必须消失");
+    assert.ok(dark.includes("rgba(39, 50, 64, 0.97)"), "深色档保持不变");
+});
+
+test("语义色按实际底色亮度挑，不只看酒馆深浅", () => {
+    // 面板选浅色主题时酒馆可能还是深色，此时该用压深的那一档
+    setToastTheme({ bg: "#fffbfa", surface: "#ffffff", border: "#efd3d2" });
+    assert.equal(toastAccentFor("error"), "#b8443f", "浅底要用压深的红");
+    setToastTheme({ bg: "#0d1721", surface: "#152534", border: "#3f607f" });
+    assert.equal(toastAccentFor("error"), "#f08a84", "深底要用提亮的红");
+    assert.equal(
+        toastAccentFor("nonsense"),
+        toastAccentFor("info"),
+        "未知类型按 info 走",
+    );
+    setToastTheme(null);
 });

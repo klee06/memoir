@@ -94,6 +94,46 @@ function toastPalette(type) {
 }
 
 /**
+ * 提示条跟随面板主题。
+ *
+ * panel 在 applyTheme() 里把当前配色（已解析成实色）塞进来——不从 DOM 读
+ * `--cc-*`，因为那几个变量只写在 dialog 元素上，而 toast 平时挂在 body，
+ * 继承不到；苹果糖这类插件自定义主题也不在酒馆的 `--SmartTheme*` 里。
+ * 没塞过（面板还没挂载）时退回下面那组固定色，保证首屏的提示条也有底色。
+ */
+let toastTheme = null;
+
+export function setToastTheme(palette) {
+    toastTheme =
+        palette && palette.bg
+            ? {
+                  bg: palette.bg,
+                  surface: palette.surface || palette.bg,
+                  border: palette.border || "",
+                  text: palette.text || "",
+              }
+            : null;
+}
+
+/**
+ * 底色算浅还是深：有主题就按实际亮度算，没有才沿用酒馆的深浅判断。
+ *
+ * 不能只看酒馆主题：面板选苹果糖（浅）时酒馆可能还是深色，两者不一致时
+ * 语义色会挑错一档——深色档的红压在奶白底上发灰。
+ */
+function toastLightBackground(dark) {
+    const luminance = toastTheme ? colorLuminance(toastTheme.bg) : null;
+    if (luminance !== null) return luminance > 0.6;
+    return !dark;
+}
+
+/** 按当前底色挑语义色，调用方不用再自己拼 dark / light */
+export function toastAccentFor(type) {
+    const set = TOAST_ACCENT[toastPalette(type)];
+    return toastLightBackground(isTavernDarkTheme()) ? set.light : set.dark;
+}
+
+/**
  * 爪印：语义色的实心爪，尺寸由调用方给。
  *
  * 以前它是一枚 42px 的水印，单独占卡片右端一格。现在改成塞进 17% 圆底里的
@@ -151,6 +191,23 @@ export function toastShell({
     // 两端同一个值：手机上要让开状态栏与酒馆顶栏，桌面留同样的呼吸位，
     // 截图对比时不会一个贴顶、一个悬空。
     const top = 56;
+    // 底色两档：面板主题在就取面板那套（surface→bg 渐变 + 主题描边），
+    // 不在就用这组固定的暖白 / 深蓝——固定档的浅色也必须是暖的，
+    // 原来那支冷蓝白（226,235,246）压在糖果主题的暖粉上会发灰，像蒙了脏。
+    const light = toastLightBackground(dark);
+    const themed = toastTheme?.bg;
+    const background = themed
+        ? `linear-gradient(180deg, ${toastTheme.surface} 0%, ${toastTheme.bg} 100%)`
+        : light
+          ? "rgba(253, 249, 248, 0.98)"
+          : "rgba(39, 50, 64, 0.97)";
+    const color = (themed && toastTheme.text) || (light ? "#3a2e30" : "#eef2f7");
+    const borderColor =
+        (themed && toastTheme.border) ||
+        (light ? "rgba(170, 135, 140, 0.40)" : "rgba(255, 255, 255, 0.12)");
+    const shadow = light
+        ? "0 10px 22px rgba(60, 40, 45, 0.16)"
+        : "0 12px 30px rgba(0, 0, 0, 0.46)";
     const style = `
         position: fixed;
         top: calc(env(safe-area-inset-top, 0px) + ${top}px);
@@ -164,12 +221,12 @@ export function toastShell({
         display: flex;
         align-items: flex-start;
         gap: ${compact ? 8 : 9}px;
-        background: ${dark ? "rgba(39, 50, 64, 0.97)" : "rgba(226, 235, 246, 0.98)"};
-        color: ${dark ? "#eef2f7" : "#1f2937"};
+        background: ${background};
+        color: ${color};
         padding: ${padding};
         border-radius: ${radius}px;
-        border: 1px solid ${dark ? "rgba(255, 255, 255, 0.12)" : "rgba(20, 40, 70, 0.12)"};
-        box-shadow: ${dark ? "0 12px 30px rgba(0, 0, 0, 0.46)" : "0 10px 22px rgba(30, 45, 70, 0.16)"};
+        border: 1px solid ${borderColor};
+        box-shadow: ${shadow};
         font-family: inherit;
         font-size: ${fontSize}px;
         line-height: 1.5;
@@ -354,9 +411,7 @@ export function notify(type, message) {
     toast.className = "memoir-custom-toast";
 
     const dark = isTavernDarkTheme();
-    const accentKey = toastPalette(type);
-    const accent = dark ? TOAST_ACCENT[accentKey].dark : TOAST_ACCENT[accentKey].light;
-
+    const accent = toastAccentFor(type);
     // 手机端单独一套尺寸：15px 在窄屏上太大，内边距也会把短句撑成胖块
     const isMobile =
         globalThis.matchMedia?.("(max-width: 720px)")?.matches ?? false;
@@ -412,8 +467,7 @@ export function notifyDetail({
     toast.className = "memoir-custom-toast";
 
     const dark = isTavernDarkTheme();
-    const accentKey = toastPalette(type);
-    const accent = dark ? TOAST_ACCENT[accentKey].dark : TOAST_ACCENT[accentKey].light;
+    const accent = toastAccentFor(type);
 
     const isMobile =
         globalThis.matchMedia?.("(max-width: 720px)")?.matches ?? false;

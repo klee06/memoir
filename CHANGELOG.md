@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.15.14] - 2026-12-16
+
+### Changed
+
+- **提示条底色跟着面板主题走。** 2.15.13 里两档底色是写死的，浅色那支是冷蓝白 `rgba(226,235,246)`，压在苹果糖的暖粉底上会发灰，像蒙了一层脏。现在 `applyTheme()` 把当前配色的实色交给 `setToastTheme()`，提示条改用同一套 `surface → bg` 竖向渐变 + 主题描边，切焦糖就跟着转暖，切深海就跟着转深。
+- **不再从 DOM 读主题变量。** 面板的 `--cc-*` 只写在 dialog 元素上，而提示条平时挂在 `body`；`auto` 那套还带着 `var(--SmartTheme*)`，自定义属性不解析 `var()`。所以改为在 `applyTheme()` 里用探针元素解析成实色再传过去，`auto` 与自定义主题走同一条路。
+- **语义色按实际底色亮度挑选。** 原来用「酒馆是深色还是浅色」决定用亮红还是深红，面板选浅色主题而酒馆仍是深色时就会挑错一档。现在先算底色亮度，算不出来才退回酒馆判断（`toastAccentFor()`）。
+- **固定档的浅色也换成暖白。** 面板还没挂载（首屏就失败）时用的是回退色，一并从冷蓝白改成 `rgba(253,249,248,.98)` + 暖灰描边，和主题档同一个方向。
+
+### Note
+
+- 主题档多一条描边是必需的：糖果主题的底色本身就是奶白，没有边界会与聊天背景糊成一片。
+
 ## [2.15.13] - 2026-12-16
 
 ### Changed

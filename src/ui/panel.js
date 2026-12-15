@@ -1,7 +1,7 @@
 import { getCurrentChatKey } from "../core/context.js";
 import { t } from "../i18n.js";
 import { getSettings, updateSettings } from "../state/settings-store.js";
-import { notify } from "../utils.js";
+import { notify, setToastTheme } from "../utils.js";
 import {
     getRequestLog,
     clearRequestLog,
@@ -182,6 +182,23 @@ export function setTriggerVisible(v) {
 }
 
 /* ===== Theme ===== */
+
+/**
+ * 把 `var(--x, fallback)` 解析成实色。
+ *
+ * 自定义属性不接受 var 替换，`getPropertyValue("--cc-bg")` 原样返回 `var(...)`，
+ * 所以只能拉一个探针元素真的让浏览器算一次。只对 auto 那套需要，其余主题是字面量。
+ */
+function resolveCssColor(host, value) {
+    if (!value || !String(value).includes("var(")) return value;
+    const probe = document.createElement("span");
+    probe.style.cssText = `position:absolute;left:-9999px;top:0;width:0;height:0;overflow:hidden;pointer-events:none;color:${value}`;
+    host.appendChild(probe);
+    const resolved = globalThis.getComputedStyle?.(probe)?.color || "";
+    probe.remove();
+    return resolved || value;
+}
+
 function applyTheme(id) {
     const modal = document.getElementById(ID.modal);
     if (!modal) return;
@@ -200,6 +217,7 @@ function applyTheme(id) {
     const p = THEMES[wanted];
     if (!p) {
         modal.removeAttribute("style");
+        setToastTheme(null);
         if (trigger) {
             trigger.style.removeProperty("background");
             trigger.style.removeProperty("border-color");
@@ -218,6 +236,14 @@ function applyTheme(id) {
             "--cc-accent-soft": p.accentSoft,
         };
         Object.entries(vars).forEach(([k, v]) => modal.style.setProperty(k, v));
+        // 提示条跟着面板走：用同一组配色，且必须是解析后的实色——
+        // toast 不在 modal 里，拿不到 --cc-*，auto 那套还带着 var()。
+        setToastTheme({
+            bg: resolveCssColor(modal, p.bg),
+            surface: resolveCssColor(modal, p.surface),
+            border: resolveCssColor(modal, p.border),
+            text: resolveCssColor(modal, p.text),
+        });
         if (trigger) {
             trigger.style.background = p.bg;
             trigger.style.borderColor = p.border;
