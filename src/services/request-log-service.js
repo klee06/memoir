@@ -2,12 +2,15 @@
  * 最近请求日志：只记"哪一次、什么时候、用了多久、成没成、为什么失败"，
  * 不保存任何提示词或总结正文（避免占用空间和泄露聊天内容）。
  *
- * 容量固定 8 条，存在 localStorage（约 1~2KB），手机上也几乎无感；
+ * 容量 20 条，存在 localStorage（约 3~5KB），手机上也几乎无感；
  * localStorage 不可用（隐私模式/沙箱）时自动退化成纯内存，不报错。
+ *
+ * 原来是 8 条，实际排查时不够用：一次故障常常横跨「首试 + 重试 + 几轮
+ * 自动触发」五次以上请求，8 条会把真正的起点挤出去。20 条能盖住一整轮。
  */
 
 const STORAGE_KEY = "memoir:requestLog:v1";
-const MAX_ENTRIES = 8;
+export const MAX_ENTRIES = 20;
 
 const KIND_LABELS = {
     manual: "手动总结",

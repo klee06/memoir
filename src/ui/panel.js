@@ -8,6 +8,7 @@ import {
     formatRequestLog,
     hasMultipleChats,
     requestKindLabel,
+    MAX_ENTRIES as REQUEST_LOG_MAX,
 } from "../services/request-log-service.js";
 import {
     getConsoleLog,
@@ -756,6 +757,7 @@ function buildDiagnostics() {
         version: VERSION,
         header,
         requestText: formatRequestLog(),
+        requestLimit: REQUEST_LOG_MAX,
         all: logFilter === "all",
     });
 }

@@ -292,6 +292,7 @@ export function formatDiagnostics({
     version = "",
     header = "",
     requestText = "",
+    requestLimit = 0,
     all = false,
 } = {}) {
     const stats = consoleStats();
@@ -299,7 +300,9 @@ export function formatDiagnostics({
     const lines = [];
     if (version) lines.push(`memoir ${version}`);
     if (header) lines.push(header);
-    lines.push("—— 请求（最近 8 次）——");
+    // 条数由调用方传（它才知道请求日志的容量），这里不 import 请求日志，
+    // 避免两个服务互相依赖。
+    lines.push(requestLimit > 0 ? `—— 请求（最近 ${requestLimit} 次）——` : "—— 请求 ——");
     lines.push(requestText || "（还没有记录）");
     lines.push(
         `—— 控制台（显示 ${shown} 条 / 共 ${stats.total} 条 · ${

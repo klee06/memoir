@@ -7,6 +7,7 @@ import {
     getRequestLog,
     hasMultipleChats,
     recordRequest,
+    MAX_ENTRIES,
 } from "../src/services/request-log-service.js";
 
 test("默认记成第 1 次尝试", () => {
@@ -39,12 +40,14 @@ test("没有 attempt 字段的旧日志按第 1 次算，不显示重试", () =>
     assert.ok(!formatRequestLog().includes("重试"));
 });
 
-test("日志最多留 8 条，重试也不会把它撑爆", () => {
+test("日志最多留 MAX_ENTRIES 条，重试也不会把它撑爆", () => {
     clearRequestLog();
-    for (let i = 0; i < 12; i += 1) {
+    for (let i = 0; i < MAX_ENTRIES + 12; i += 1) {
         recordRequest({ kind: "manual", ok: true, ms: 10 });
     }
-    assert.equal(getRequestLog().length, 8);
+    assert.equal(getRequestLog().length, MAX_ENTRIES);
+    // 一次故障常常横跨五次以上请求，8 条会把起点挤掉
+    assert.ok(MAX_ENTRIES >= 20);
 });
 
 test("聊天名取 chatId 的「 - 」前半段，没有上下文就是空串", () => {

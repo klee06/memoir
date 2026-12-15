@@ -22,7 +22,12 @@ import { contentRanges, isKnownDocState, markResumePoint } from "./state-snapsho
 import { t } from "../i18n.js";
 import { notify } from "../utils.js";
 
-const GENERATION_TIMEOUT_MS = 240_000;
+// 一次生成的兜底天花板。真正的判超时在前面：单次请求 120 秒
+// （providers/custom-provider.js 的 REQUEST_TIMEOUT_MS），而且 2.15.10 之后
+// 超时不重试，所以正常路径最长就是 120 秒左右。
+// 这里留 150 秒：够 120 秒超时后的收尾与写盘，又不至于让界面像死了一样挂着。
+// 以前是 240 秒——那是「首试 + 重试」时代的余量，现在那个重试已经没了。
+const GENERATION_TIMEOUT_MS = 150_000;
 
 /**
  * 这一次 execute() 为什么没跑成。

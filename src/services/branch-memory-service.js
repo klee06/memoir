@@ -14,7 +14,7 @@
  */
 
 import { ensureChatStore, getCurrentChatKey, getSafeContext } from "../core/context.js";
-import { EXTENSION_ID } from "../constants.js";
+import { EXTENSION_ID, READ_TIMEOUT_MS } from "../constants.js";
 import { commitStructuralChange, contentRanges } from "./state-snapshot-service.js";
 import { checkAlignment } from "./summary-blocks.js";
 import { saveMetadataDebounced } from "/scripts/extensions.js";
@@ -46,8 +46,8 @@ async function readChatMemory(file) {
                 file_name: file,
                 avatar_url: character.avatar,
             }),
-            // 与自动化读盘同一上限：分支存档也是整份聊天，长聊天 15 秒不够。
-            signal: AbortSignal.timeout(45_000),
+            // 与自动化读盘共用同一个上限（constants.js），分支存档也是整份聊天。
+            signal: AbortSignal.timeout(READ_TIMEOUT_MS),
         });
         if (!response.ok) return { ok: false, reason: "read-failed" };
         const data = await response.json();

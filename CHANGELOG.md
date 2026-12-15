@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.15.11] - 2026-12-16
+
+### Changed
+
+- **读盘超时 45 秒 → 15 秒，且只有一处定义。** 之前在 `automation-host-adapter.js` 和 `branch-memory-service.js` 各写一遍（一处常量、一处裸字面量），改一处忘一处。现在收进 `src/constants.js` 的 `READ_TIMEOUT_MS`，两边都引用它。45 秒改 15 秒的依据是实测：25.8 MB / 241 楼的真档，服务端读盘 82 ms + 解析 49 ms + 序列化 37 ms，客户端 13.5 MB 传输 216 ms + 解析 42 ms，一整轮读盘 426 ms——45 秒是一百倍余量，本来就不是「文件大算不完」，而是请求压根没被处理（主线程被 26 MB 渲染占住、后台节流、同源排队）。既然等不到，就不该等 45 秒。
+- **生成总预算 240 秒 → 150 秒。** 2.15.10 已经让超时不再重试，240 秒里原本留给「首试 + 2 秒 + 重试」的余量失去意义。现在首试 120 秒封顶，总预算 150 秒，留 30 秒给收尾落盘，界面也不会在两个 120 秒之间干等四分钟。
+- **请求日志 8 条 → 20 条。** 一次真实故障常常横跨五六次请求（首试超时 → 重试 → 换批再试 → 空响应），8 条会把故障起点挤掉，只剩尾巴。`MAX_ENTRIES` 改为 `export`，测试断言跟着用常量，不再写死数字。
+- **诊断里的「最近 N 次」跟着日志容量走。** `formatDiagnostics()` 新增 `requestLimit` 参数，`panel.js` 传 `MAX_ENTRIES`。以前硬编码「最近 8 次」，一改容量就撒谎。
+
+### Fixed
+
+- 修的是一致性问题而不是行为：同一个超时值散在两处、诊断标题写死容量，都是「改一处漏一处」的隐患。
+
 ## [2.15.10] - 2026-12-16
 
 ### Fixed

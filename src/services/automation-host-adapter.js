@@ -1,12 +1,10 @@
-import { EXTENSION_ID } from "../constants.js";
+import { EXTENSION_ID, READ_TIMEOUT_MS } from "../constants.js";
 
 // 保存后回读校验的最长等待与轮询间隔（毫秒）
 const READBACK_TIMEOUT_MS = 1500;
 const READBACK_INTERVAL_MS = 120;
 
-// 读整份聊天文件的上限（毫秒）。实测 25MB / 242 楼，手机端一趟 3-8 秒，
-// 撞上流式生成还要排队。15 秒太紧，45 秒是留足后的值。
-const READ_TIMEOUT_MS = 45_000;
+// 读整份聊天文件的上限由 constants.js 统一定义，分支记忆也用同一个数。
 
 // 页面级"内存可能和磁盘脱节"的信号。
 // 只在两种时候置真：页面从后台回到前台、同源其它页面写过 localStorage。

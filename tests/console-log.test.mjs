@@ -130,11 +130,12 @@ test("formatDiagnostics 三段齐全，带毫秒与档位说明", () => {
         version: "2.15.0",
         header: "2026-12-15 10:22:31",
         requestText: "10:22:30 · 自动总结 · 12.4s · ok",
+        requestLimit: 20,
         all: false,
     });
     assert.ok(text.startsWith("memoir 2.15.0"));
     assert.ok(text.includes("2026-12-15 10:22:31"));
-    assert.ok(text.includes("—— 请求（最近 8 次）——"));
+    assert.ok(text.includes("—— 请求（最近 20 次）——"));
     assert.ok(text.includes("12.4s"));
     assert.ok(text.includes("—— 控制台（"));
     assert.ok(text.includes("仅插件与错误"));
