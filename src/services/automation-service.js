@@ -1000,6 +1000,11 @@ export function createAutomationService({
                 });
             });
         } catch (error) {
+            // 被放弃的执行 + 迟到的超时：这次执行早就被取消（切聊天 / 手动操作 /
+            // 释放内存锁），请求却不响应 abort，四分钟后才回来结算。
+            // 再写状态就会把失败盖到新楼层上，看着像"刚生成完就失败"。
+            // 只拦这一种：普通取消仍要走下面的「回到等待 / 标记取消」路径。
+            if (localEpoch !== epoch && error?.code === "timeout") return;
             if (host.identity()?.key === target.key) {
                 // 🚨 只有本服务自己主动取消才算“用户取消”；
                 // 接口超时 / 断流 / 上游拒绝一律当失败报出来

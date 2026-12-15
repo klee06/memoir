@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.13.5] - 2026-12-15
+
+### Fixed
+
+- 进度条显示「可以开始」时，最右边总留一小节没填满。那是 `[data-state="ready"]` 上画的一条 2px 白色高光（`::after`），在 4px 高的条上占了近一半宽度，看起来像还差一截。删掉这条高光，满格就是满格，亮色本身已经能表达可开始。
+- 聊天已经换到新楼层、自动总结本该安静等下一批，面板却突然弹出「上次自动总结失败」。`execute()` 的 catch 只校验了聊天键，没校验 `epoch`：被取消的那次执行（切聊天、手动操作、释放内存锁）如果底层请求晚到 4 分钟才超时，仍然会写 `paused = true`、`reason = "timeout"`、`lastError`，还会弹提示。于是在 304 楼这种「还差 11 楼」的位置也会看到失败。现在 catch 在「`localEpoch !== epoch` 且错误是超时」时直接返回：这次执行早就被放弃，迟到的结算不该再写任何状态。普通取消仍走原来的「回到等待 / 标记取消」路径，状态不会卡在生成中，正常失败也照常报出。
+
+### Tests
+
+- 新增 3 例：取消后迟到的失败不写面板、未取消的失败照常报出、ready 态右侧白线已删除。用例数 210 → 213。
+
 ## [2.13.4] - 2026-12-15
 
 ### Fixed

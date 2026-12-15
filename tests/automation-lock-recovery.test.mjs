@@ -7,6 +7,7 @@ import { ensureAutomation } from "../src/state/automation-store.js";
 const read = (rel) => readFile(new URL(`../${rel}`, import.meta.url), "utf8");
 const service = await read("src/services/automation-service.js");
 const ui = await read("src/ui/automation-ui.js");
+const panel = await read("src/ui/panel.js");
 
 /**
  * 手动锁的脱困行为。fixture 的 processRange 可以永远不结算，
@@ -125,4 +126,36 @@ test("手动操作等待上一批的上限是常量，不是裸 await", () => {
         !/cancel\(\);\s*\n\s*if \(active\) await active;/.test(service),
         "不能再裸等 active",
     );
+});
+
+test("取消之后迟到的失败不再写面板，也不弹失败", async () => {
+    let rejectRange;
+    const f = fixture(
+        () =>
+            new Promise((_, reject) => {
+                rejectRange = reject;
+            }),
+    );
+    const running = f.service.run();
+    await new Promise((resolve) => setImmediate(resolve));
+    // 换聊天/手动操作这类取消之后，上一批 240 秒的超时迟早会回来
+    f.service.cancel();
+    rejectRange(Object.assign(new Error("late timeout"), { code: "timeout" }));
+    await running;
+    assert.equal(f.config.lastError, undefined, "被放弃的执行不能把失败写进面板");
+    assert.notEqual(f.config.reason, "timeout", "被放弃的执行不能把状态改成超时暂停");
+});
+
+test("没被取消的失败照常报出来，不许一起吞掉", async () => {
+    const f = fixture(async () => {
+        throw Object.assign(new Error("boom"), { code: "generation-failed" });
+    });
+    await f.service.run();
+    assert.ok(f.config.lastError, "正常失败的记录必须保留");
+    assert.equal(f.config.paused, true, "正常失败仍然暂停，等用户处理");
+});
+
+test("进度条满格时不再画右侧白线", () => {
+    const at = panel.indexOf('.cc-dash-bar>i[data-state="ready"]::after');
+    assert.equal(at, -1, "ready 态的右端白线会被读成「还差一节」，应删除");
 });

@@ -1402,7 +1402,6 @@ const CSS = `
 .cc-dash-bar>i{display:block;position:relative;height:100%;width:0;border-radius:999px;background:var(--cc-accent);transition:width .35s ease,background .25s ease,box-shadow .25s ease}
 .cc-dash-bar>i[data-state="waiting"]{background:color-mix(in srgb,var(--cc-accent) 70%,transparent)}
 .cc-dash-bar>i[data-state="ready"]{background:var(--cc-accent);box-shadow:0 0 8px color-mix(in srgb,var(--cc-accent) 45%,transparent)}
-.cc-dash-bar>i[data-state="ready"]::after{content:"";position:absolute;right:0;top:0;bottom:0;width:2px;border-radius:999px;background:color-mix(in srgb,#fff 82%,var(--cc-accent))}
 .cc-dash-bar>i[data-state="complete"]{background:color-mix(in srgb,var(--cc-border) 95%,transparent);box-shadow:none}
 .cc-dash .cc-actions{margin-top:2px}
 .cc-dash #cc-automation-reason{margin-top:0}
