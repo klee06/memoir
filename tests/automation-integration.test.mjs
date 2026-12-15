@@ -519,6 +519,95 @@ test("schedule does not retry when automation is paused", async () => {
     assert.equal(f.readFreshCalls.length, before, "暂停是用户意图，不该自动重试");
 });
 
+test("第一次抽风后会自己再跑一次，成功即清零", async () => {
+    let calls = 0;
+    let f;
+    f = await fixture({
+        generate: async () => {
+            calls += 1;
+            // 第一下 502，第二下正常：这就是「上游缓过来了」
+            if (calls === 1) {
+                throw Object.assign(new Error("502 Bad Gateway"), { status: 502 });
+            }
+            return f.draft;
+        },
+    });
+    const runtime = service(f, { generationRetryDelayMs: 40 });
+    await runtime.run();
+    assert.equal(f.state.paused, false, "一次抽风不该停");
+    assert.equal(f.store.approvedRanges?.length ?? 0, 0, "第一次确实没成");
+
+    // 没人发消息、没人点按钮，靠补跑闹钟自己起来
+    await new Promise((resolve) => setTimeout(resolve, 220));
+    runtime.cancel();
+    assert.equal(calls, 2, "应当在 40ms 后自己再请求一次");
+    assert.equal(f.store.approvedRanges.length, 1, "补跑成功应当落盘");
+    assert.equal(f.state.paused, false);
+});
+
+test("补跑也失败才暂停，并且记成连续 2 次", async () => {
+    const failing = async () => {
+        throw Object.assign(new Error("502 Bad Gateway"), { status: 502 });
+    };
+    const f = await fixture({ generate: failing });
+    const runtime = service(f, { generationRetryDelayMs: 40 });
+    await runtime.run();
+    assert.equal(f.state.paused, false, "第一下只留痕");
+    await new Promise((resolve) => setTimeout(resolve, 240));
+    runtime.cancel();
+    assert.equal(f.state.paused, true, "补跑也挂才认定接口真的不行");
+    assert.equal(f.state.lastError?.count, 2, "文案要能说成「连续 2 次」");
+});
+
+test("换聊天会作废还没到点的补跑", async () => {
+    const failing = async () => {
+        throw Object.assign(new Error("502 Bad Gateway"), { status: 502 });
+    };
+    const f = await fixture({ generate: failing });
+    const runtime = service(f, { generationRetryDelayMs: 60 });
+    await runtime.run();
+    const before = f.readFreshCalls.length;
+    runtime.chatChanged();
+    await new Promise((resolve) => setTimeout(resolve, 220));
+    assert.equal(
+        f.readFreshCalls.length,
+        before,
+        "换了聊天就换了运气，旧闹钟不该在新聊天上跑",
+    );
+});
+
+test("忙超过快速窗口也不会丢掉续跑信号", async () => {
+    let release, entered;
+    const barrier = new Promise((resolve) => { release = resolve; });
+    const started = new Promise((resolve) => { entered = resolve; });
+    let f;
+    f = await fixture({
+        generate: async () => { entered(); await barrier; return f.draft; },
+    });
+    // 快速窗口缩短成 3×5ms，慢速 20ms×2：让整件事在 300ms 内跑完
+    const runtime = service(f, {
+        scheduleStartDelayMs: 5,
+        scheduleFastStepMs: 5,
+        scheduleFastLimit: 3,
+        scheduleSlowMs: 20,
+        scheduleSlowLimit: 2,
+    });
+    const first = runtime.run();
+    await started;
+    runtime.schedule("slow-defense-" + Date.now());
+    // 确保快速窗口已用尽、慢速重试已经排上
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    const before = f.readFreshCalls.length;
+    release();
+    await first;
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    runtime.cancel();
+    assert.ok(
+        f.readFreshCalls.length > before,
+        "快速窗口用尽后，慢速重试仍要把这次信号补上",
+    );
+});
+
 test("hiding confirms by reading the disk instead of writing the chat file twice", async () => {
     const f = await fixture();
     f.state.hideAfterApprove = true;

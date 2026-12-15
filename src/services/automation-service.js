@@ -873,6 +873,14 @@ export function createAutomationService({
     // 往后推；下一次楼层变化通常几十秒内就到，那本来就是一次天然重试。
     // 提出来做参数是为了让测试能传 [1] 这种极短值，不必真等 5 秒。
     retryDelays = [5000],
+    // 生成失败后「自己再跑一次」的间隔与 schedule() 的两级等待参数。
+    // 提出来是为了让测试能传几十毫秒，不必真等 20 秒 / 30 秒。
+    generationRetryDelayMs = 20000,
+    scheduleStartDelayMs = 500,
+    scheduleFastStepMs = 500,
+    scheduleFastLimit = 20,
+    scheduleSlowMs = 30000,
+    scheduleSlowLimit = 2,
 }) {
     let epoch = 0;
     let timer = null;
@@ -914,6 +922,18 @@ export function createAutomationService({
     // 变化会自然再试；连续第二次才认定「接口真的不行」，暂停并弹窗。
     // 任何一次成功都清零，换聊天也清零（见 chatChanged）。
     let generationFailures = 0;
+    // 生成失败后的「自己再跑一次」定时器与配额。
+    // 为什么需要它：成功路径末尾才会排下一次 auto-resume，失败路径不排，
+    // 于是「等下次楼层变化」在没人说话的存量档案上等于永久等待——界面停在
+    // 「等待中」，按钮也可点，就是不动。这里给第一次瞬时失败补一次重试：
+    // 20 秒后如果还没人触发，就自己再去敲一次门；敲第二下还失败才算「接口真不行」。
+    // 与读盘的 retryTimer / retryCount 分开，两套计数语义不同，绝不能共用。
+    let generationRetryTimer = null;
+    let generationRetryUsed = false;
+    // 间隔与上限见 createAutomationService 的形参（测试可传极小值）
+    // 重试到点时上一批还在收尾（写盘 / 注入同步）就往后顺延，别把这次机会丢在忙上
+    const GENERATION_RETRY_STEP_MS = 3000;
+    const GENERATION_RETRY_MAX_DEFER = 10;
     // 「已确认区间暂时落在聊天长度之外」从什么时候开始算。
     // 刷新页面、切主题、改一条正则都会让酒馆重载聊天，重载中是拿不到完整楼层的；
     // 这里记下第一次撞见越界的时刻，交给 selectAutomaticRange 判断该等还是该报错。
@@ -978,6 +998,51 @@ export function createAutomationService({
         return true;
     }
 
+    /**
+     * 生成类失败后排一次自己重试（只排一次，20 秒后）。
+     *
+     * 不进 execute() 的暂停分支，也不改 paused：状态仍是「等待中」，只是多了一个
+     * 「到点自己再看一眼」的闹钟。到点时如果还在忙就顺延（最多 10 次，30 秒），
+     * 忙过之后该跑自然会跑——这跟 schedule() 的忙等待是同一套判断。
+     *
+     * @returns {boolean} true = 已排上，调用方应直接 return（保持等待态）
+     */
+    function queueGenerationRetry(config, failureCode) {
+        if (generationRetryUsed) return false;
+        generationRetryUsed = true;
+        config.status = config.pending ? "awaiting-review" : "waiting";
+        config.reason = "";
+        config.paused = false;
+        notify();
+        clearTimeout(generationRetryTimer);
+        const scheduledEpoch = epoch;
+        let deferred = 0;
+        const attempt = () => {
+            generationRetryTimer = null;
+            // 期间换过聊天 / 被取消 / 被暂停，这次重试作废
+            if (scheduledEpoch !== epoch) return;
+            const now = state();
+            if (now.mode === "manual" || now.paused || now.pending) return;
+            if (active || manualBusy || host.busy()) {
+                if (deferred < GENERATION_RETRY_MAX_DEFER) {
+                    deferred += 1;
+                    generationRetryTimer = setTimeout(attempt, GENERATION_RETRY_STEP_MS);
+                }
+                return;
+            }
+            console.info("【Memoir】按计划重试上一次失败的生成");
+            void run();
+        };
+        generationRetryTimer = setTimeout(attempt, generationRetryDelayMs);
+        if (typeof generationRetryTimer?.unref === "function") {
+            generationRetryTimer.unref();
+        }
+        console.info(
+            `【Memoir】生成失败（${failureCode}），${generationRetryDelayMs / 1000} 秒后静默重试一次`,
+        );
+        return true;
+    }
+
     function cancel() {
         epoch++;
         clearTimeout(timer);
@@ -986,6 +1051,10 @@ export function createAutomationService({
         // 否则会在新聊天上跑一次旧的重试
         clearTimeout(retryTimer);
         retryTimer = null;
+        // 生成失败的补跑同理：换聊天后旧聊天的配额与闹钟都不该带过去
+        clearTimeout(generationRetryTimer);
+        generationRetryTimer = null;
+        generationRetryUsed = false;
         controller?.abort();
     }
 
@@ -1154,7 +1223,11 @@ export function createAutomationService({
                 // 这一批真的生成出来了，连续失败计数清零。
                 // 放在 processRange 之后而不是对账清零的位置：对账成功但生成失败
                 // 这才叫「连续失败」，读盘重试的 retryCount 是另一件事。
+                // 补跑配额也一起还回去：下一次抽风仍然值得一次自己重试。
                 generationFailures = 0;
+                generationRetryUsed = false;
+                clearTimeout(generationRetryTimer);
+                generationRetryTimer = null;
             });
         } catch (error) {
             // 被主动作废的执行：切聊天 / 手动操作 / 释放内存锁都会 epoch++。
@@ -1291,6 +1364,17 @@ export function createAutomationService({
                     if (isTransientGenerationFailure(failureCode, error)) {
                         generationFailures += 1;
                         if (generationFailures < 2) {
+                            // 第一次抽风：回等待 + 留痕，并排一次 20 秒后的自己重试。
+                            // 没有这个闹钟的话，「等下次楼层变化」在没人说话的存量档案上
+                            // 就是永久等待——界面显示「可以开始」，实际一动不动。
+                            if (queueGenerationRetry(config, failureCode)) {
+                                console.warn(
+                                    `【Memoir】生成失败（${failureCode}）第 ${generationFailures} 次，不暂停，${generationRetryDelayMs / 1000} 秒后自己再试一次`,
+                                );
+                                return;
+                            }
+                            // 配额已用完（上一轮的补跑已经敲过一次门）：照旧回等待，
+                            // 交给下一次楼层变化，不再自己排
                             config.paused = false;
                             config.status = config.pending
                                 ? "awaiting-review"
@@ -1311,6 +1395,9 @@ export function createAutomationService({
                 config.paused = true;
                 config.reason = failureCode;
                 config.status = "paused";
+                // 停下来就别再挂着补跑闹钟，否则 20 秒后它会自己敲一次被 run() 拦回
+                clearTimeout(generationRetryTimer);
+                generationRetryTimer = null;
                 // 次数只对「连续两次」那档有意义：确定性失败（原文被改、
                 // 设置被改、注入不可用）重试一百次结果一样，count 留空，
                 // 文案仍是「上次自动总结失败」，不至于说成「连续 1 次」。
@@ -1464,7 +1551,8 @@ export function createAutomationService({
             // 先清除以前排队的定时器，防止重复触发
             clearTimeout(timer);
             const scheduledEpoch = epoch;
-            let deferred = 0;
+            let fastDeferred = 0;
+            let slowDeferred = 0;
 
             const attempt = () => {
                 timer = null;
@@ -1485,13 +1573,26 @@ export function createAutomationService({
                     hasDraft()
                 ) {
                     // 500ms × 20 = 10 秒，足够盖住大聊天的写盘和注入同步
-                    if (blocked && deferred < 20) {
-                        deferred += 1;
-                        timer = setTimeout(attempt, 500);
+                    if (blocked && fastDeferred < scheduleFastLimit) {
+                        fastDeferred += 1;
+                        timer = setTimeout(attempt, scheduleFastStepMs);
+                        return;
+                    }
+                    // 10 秒还没空出来：不再直接丢掉这次信号。
+                    // 25.8MB 的档案在手机上写盘 + 注入同步可能超过 10 秒，
+                    // 丢掉之后 lastTrigger 已被占用，同一个信号不会再来，
+                    // 整条自动续杯就断在这里。改成再等 2 次 30 秒。
+                    if (blocked && slowDeferred < scheduleSlowLimit) {
+                        slowDeferred += 1;
+                        timer = setTimeout(attempt, scheduleSlowMs);
+                        console.info(
+                            `【Memoir】仍在忙，${scheduleSlowMs / 1000} 秒后再试（第 ${slowDeferred} 次）`,
+                        );
                     }
                     return;
                 }
-                deferred = 0;
+                fastDeferred = 0;
+                slowDeferred = 0;
 
                 // 检查当前楼层是否满足条件
                 const selected = selectAutomaticRange(
@@ -1510,7 +1611,7 @@ export function createAutomationService({
             };
 
             // 延迟 500 毫秒执行，让出主线程给酒馆去存盘，避免并发冲突
-            timer = setTimeout(attempt, 500); // 👈 毫秒单位，500 毫秒后执行
+            timer = setTimeout(attempt, scheduleStartDelayMs); // 👈 毫秒单位，500 毫秒后执行
         },
         chatChanged() {
             cancel();
@@ -1528,6 +1629,11 @@ export function createAutomationService({
         // 恢复之后第一次失败就立刻又停下，等于恢复没起作用。
         resetGenerationFailures() {
             generationFailures = 0;
+            // 恢复 = 重新给一次机会，补跑配额也还回去；旧闹钟直接作废，
+            // 免得恢复后与手动那一次撞成双跑
+            generationRetryUsed = false;
+            clearTimeout(generationRetryTimer);
+            generationRetryTimer = null;
         },
         async manual(
             action,

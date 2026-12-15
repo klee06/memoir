@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.15.15] - 2026-12-16
+
+### Fixed
+
+- **一次抽风之后，自动化会自己再敲一次门。** 2.15.10 把「一次失败就暂停」改成「连续两次才暂停」，但第一次失败之后谁都不再触发：界面停在「等待中 / 下一批可以开始」，按钮也可点，就是不动，要等你发一句话、切聊天或刷新才会继续。存量档案没人说话的时候，这等于永久等待。现在第一次瞬时失败会排一次 **20 秒后**的补跑，到点自己去跑；跑第二下还失败，才算「接口真的不行」，按原样暂停并显示「连续 2 次」。
+- **忙超过 10 秒不再把续跑信号丢掉。** `schedule()` 原来快速等 20×500ms，到点直接 `return`，而 `lastTrigger` 已被占用，同一个信号不会再来，整条自动续杯就断在这里。25.8MB 档案在手机上写盘 + 注入同步有可能超过 10 秒。现在快速窗口用尽后再等 **2 次 30 秒**，仍忙才放弃。
+
+### Note
+
+- 补跑只给 **一次**配额，且和读盘重试的 `retryCount` / `retryTimer` 完全分开：两套计数语义不同，共用会互相 `clearTimeout`。
+- 配额在任何一次成功、点「恢复」、换聊天、取消、进入暂停时归还或作废，不会跨聊天漏到下一份档案上。
+- 代价是每次真实抽风多花一次 API 调用；换来的是没人说话时也不会停摆。
+
 ## [2.15.14] - 2026-12-16
 
 ### Changed
