@@ -625,3 +625,119 @@ test("pre-flight reconciliation goes through the memory-aware read", async () =>
     await service(f).run();
     assert.ok(f.readFreshCalls.length > 0, "对账应走 readFresh，而不是每次都读盘");
 });
+
+test("超时不排补跑：只留痕回等待，第二次超时才暂停", async () => {
+    let calls = 0;
+    const f = await fixture({
+        generate: async () => {
+            calls += 1;
+            throw Object.assign(new Error("总结接口超过 120 秒没有响应"), {
+                code: "timeout",
+            });
+        },
+    });
+    const runtime = service(f, { generationRetryDelayMs: 40 });
+    await runtime.run();
+    assert.equal(f.state.paused, false, "第一次超时不暂停");
+    assert.equal(f.state.status, "waiting");
+    assert.equal(f.state.lastError?.code, "timeout");
+    assert.equal(f.state.lastError?.level, "fail", "超时是接口没响应，算真失败");
+    assert.equal(calls, 1);
+
+    // 补跑闹钟 40ms 就该响；超时必须不排，所以这里不该再多一次请求
+    await new Promise((resolve) => setTimeout(resolve, 220));
+    assert.equal(calls, 1, "超时不该排补跑：那等于再等一个 120 秒");
+
+    await runtime.run();
+    assert.equal(f.state.paused, true, "连续第二次超时才停");
+    runtime.cancel();
+});
+
+test("超时之后点恢复仍然能继续跑", async () => {
+    let calls = 0;
+    let f;
+    f = await fixture({
+        generate: async () => {
+            calls += 1;
+            if (calls <= 2) {
+                throw Object.assign(new Error("timeout"), { code: "timeout" });
+            }
+            return f.draft;
+        },
+    });
+    const runtime = service(f, { generationRetryDelayMs: 40 });
+    await runtime.run();
+    await runtime.run(); // 第二次 → 暂停
+    assert.equal(f.state.paused, true);
+
+    // 用户点《恢复》：清计数 + 解除暂停 + 立即再跑。超时不补跑不能挡住这条路。
+    // 这里照着 automation-ui 的 resume 动作走一遍（经过 manual() 的磁盘对账），
+    // 单纯改内存会让盘上仍是 paused，下一次执行按 stale-tab 跳过。
+    runtime.resetGenerationFailures();
+    await runtime.manual(async (target) => {
+        Object.assign(f.state, { paused: false, reason: "", status: "waiting" });
+        await f.actions.saveState(target);
+    }, {});
+    await runtime.run();
+    assert.equal(f.store.approvedRanges?.length, 1, "恢复后这一批要真的做出来");
+    assert.equal(f.state.paused, false);
+    runtime.cancel();
+});
+
+test("本机状态类失败记 skip，接口失败记 fail", async () => {
+    const aborted = await fixture({
+        generate: async () => {
+            throw Object.assign(new Error("signal is aborted without reason"), {
+                name: "AbortError",
+                code: 20,
+            });
+        },
+    });
+    await service(aborted).run();
+    assert.equal(aborted.state.lastError?.level, "skip", "页面重载不是总结失败");
+
+    const failed = await fixture({
+        generate: async () => {
+            throw Object.assign(new Error("502 Bad Gateway"), { status: 502 });
+        },
+    });
+    await service(failed).run();
+    assert.equal(failed.state.lastError?.level, "fail");
+});
+
+test("手动操作收尾会撤掉「人工操作期间」的临时暂停", async () => {
+    const f = await fixture();
+    const runtime = service(f);
+    await runtime.manual(async () => {
+        // 动作本身什么都不做，只看收尾有没有把临时暂停留住
+        return null;
+    }, {});
+    assert.equal(f.state.paused, false, "手动操作做完必须回到可自动运行");
+    assert.equal(f.state.reason, "");
+});
+
+test("手动操作抛错也要撤掉临时暂停，不能把自动化永久按停", async () => {
+    const f = await fixture();
+    const runtime = service(f);
+    await assert.rejects(() =>
+        runtime.manual(async () => {
+            throw Object.assign(new Error("stale-tab"), { code: "stale-tab" });
+        }, {}),
+    );
+    assert.equal(f.state.paused, false);
+});
+
+test("迟到的取消结算不能把用户手动暂停改写成「任务已取消」", async () => {
+    // 这里做结构护栏而不是行为断言：要真的走到「提交阶段被暂停」，
+    // 得让 generate 卡在 committing 里，靠计时很容易变成 flaky 用例。
+    const source = await import("node:fs").then((fs) =>
+        fs.readFileSync(new URL("../src/services/automation-service.js", import.meta.url), "utf8"),
+    );
+    const guard = source.indexOf('config.reason === "user-paused" && aborted');
+    const overwrite = source.indexOf("config.reason = failureCode;");
+    assert.ok(guard > 0, "必须有「用户暂停不被改写」的守卫");
+    assert.ok(
+        guard < overwrite,
+        "守卫要在写 reason 之前，否则用户暂停还是会被覆盖",
+    );
+});

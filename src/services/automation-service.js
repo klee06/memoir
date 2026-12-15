@@ -559,6 +559,10 @@ export function createAutomationActions({
                 "接口返回空内容或内容被过滤";
             config.lastError = {
                 code: "empty-response",
+                // 用了本地兜底：这一批没生成出可用正文，但没有报错、也没停机，
+                // 草稿仍会进待审。按「没跑成」记，不按「失败」记，否则面板会
+                // 在草稿明明还在的时候说一句「上次自动总结失败」。
+                level: "skip",
                 message: String(reason),
                 at: Date.now(),
             };
@@ -1300,7 +1304,12 @@ export function createAutomationService({
                     config.paused = false;
                     config.lastError = {
                         code: failureCode,
-                        message: t("automation.reason.read-unavailable"),
+                        // 读盘失败是「这次没法对账」，不是总结失败：不暂停、不弹窗。
+                        // level 让界面用橙色留痕 + 「上次没跑成」，别用红字说成失败。
+                        level: "skip",
+                        // 按码给文案：read-failed（读不到）和 read-timeout（读超时）
+                        // 该让人看到的东西不一样，混用一句「读取存档失败」等于没说。
+                        message: t(`automation.reason.${failureCode}`),
                         at: Date.now(),
                     };
                     retryCount = 0;
@@ -1327,6 +1336,9 @@ export function createAutomationService({
                     config.paused = false;
                     config.lastError = {
                         code: failureCode,
+                        // 这三类 + 请求中断都是「本机状态」：数据还在，下一次触发就会重来，
+                        // 所以按 skip 记。用红字说成「总结失败」会把一次页面重载记成故障。
+                        level: "skip",
                         // 三个码各有各的说法：锁定在别的标签页 ≠ 读不到存档，
                         // 一律写「读不到存档」会把人往错的方向带。
                         message: t(`automation.reason.${failureCode}`),
@@ -1357,6 +1369,7 @@ export function createAutomationService({
                         "请求失败，请检查 API 配置或网络";
                     config.lastError = {
                         code: String(errCode),
+                        level: "fail",
                         message: String(errMsg),
                         at: Date.now(),
                     };
@@ -1366,14 +1379,23 @@ export function createAutomationService({
                             // 第一次抽风：回等待 + 留痕，并排一次 20 秒后的自己重试。
                             // 没有这个闹钟的话，「等下次楼层变化」在没人说话的存量档案上
                             // 就是永久等待——界面显示「可以开始」，实际一动不动。
-                            if (queueGenerationRetry(config, failureCode)) {
+                            //
+                            // 但超时不排：它的来历是「跑满 120 秒一个字都没吐」，
+                            // 20 秒后再试等于再等 2 分钟，单批要耗到 4 分多钟才肯停。
+                            // 这与 transport 层「超时不重试、总预算只剩 30 秒」是同一条判断。
+                            // 超时只留痕、回等待：下一条消息或用户点《恢复》就继续，
+                            // 人手动的入口一个不少。
+                            if (
+                                failureCode !== "timeout" &&
+                                queueGenerationRetry(config, failureCode)
+                            ) {
                                 console.warn(
                                     `【Memoir】生成失败（${failureCode}）第 ${generationFailures} 次，不暂停，${generationRetryDelayMs / 1000} 秒后自己再试一次`,
                                 );
                                 return;
                             }
-                            // 配额已用完（上一轮的补跑已经敲过一次门）：照旧回等待，
-                            // 交给下一次楼层变化，不再自己排
+                            // 走到这里有两种情况：上一轮的补跑配额已经用光，
+                            // 或者这次是超时（不补跑）。都回等待，交给下一次楼层变化。
                             config.paused = false;
                             config.status = config.pending
                                 ? "awaiting-review"
@@ -1391,6 +1413,14 @@ export function createAutomationService({
                     }
                 }
 
+                // 用户自己点的暂停不能被这次迟到结算改写。
+                // 暂停按钮已经 cancel() 掉了在跑的请求，它必然以取消/中断的形式回来；
+                // 这时候再写 paused=true + reason=cancelled，界面就从「你暂停了」
+                // 变成「任务已取消」，等于把用户的动作记成了故障。
+                if (config.reason === "user-paused" && aborted) {
+                    if (config.status !== "paused") config.status = "paused";
+                    return;
+                }
                 config.paused = true;
                 config.reason = failureCode;
                 config.status = "paused";
@@ -1762,6 +1792,13 @@ export function createAutomationService({
                         config.journal?.phase === "completed"
                     )
                         config.journal.phase = "invalidated";
+                    // 手动操作正常走完：把这层「人工操作期间暂停」的临时标记撤掉再落盘。
+                    // 不撤的话盘上会留一个再没人清得掉的暂停，而以前是靠渲染函数
+                    // 每帧顺手抹成 false——两个方向互相覆盖，磁盘和内存各说一套。
+                    if (config.paused && config.reason === "manual-operation") {
+                        config.paused = false;
+                        config.reason = "";
+                    }
                     if (host.capable()) await actions?.saveState(target);
                     return result;
                 };
@@ -1773,6 +1810,18 @@ export function createAutomationService({
                 manualSince = 0;
                 manualLongRunning = false;
                 settleSince = 0;
+                // 动作中途抛错（锁冲突、磁盘不一致）时这里也要撤掉临时暂停，
+                // 否则一次失败的撤销就能把自动化永久按停，只能靠刷新页面救。
+                // 只撤「人工操作期间」这一种：用户主动暂停、恢复动作自己设的状态都不碰。
+                try {
+                    const settled = state();
+                    if (settled?.paused && settled.reason === "manual-operation") {
+                        settled.paused = false;
+                        settled.reason = "";
+                    }
+                } catch {
+                    /* 拿不到状态就交给下一次 execute() 的强制复位 */
+                }
                 // 这次手动操作正常收尾，说明"卡着的东西"已经不在了，
                 // 之前被 busy 拦出来的提示时间戳要一起清掉，否则会在体检区挂 5 分钟
                 busyNoticeAt = 0;

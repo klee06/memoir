@@ -129,14 +129,23 @@ export function predictNextRange(messages, ranges, config = {}) {
     }
 
     const coverage = new Array(total).fill(false);
+    // 越界（已确认区间的末尾超出当前聊天长度）不能像以前那样「钳到聊天末尾」当成覆盖：
+    // 那会让预测显示「全部已完成」，而 selectAutomaticRange 把它判成越界、等 5 秒
+    // 后抛 source-changed 并暂停。两个函数对同一份数据给出相反结论，用户看到的就是
+    // 「显示都对，然后突然说总结失败」。这里改成如实的第三个状态。
+    let stale = false;
     for (const range of ranges || []) {
         const start = Number(range?.startMes);
         const end = Number(range?.endMes);
         if (!Number.isInteger(start) || !Number.isInteger(end)) continue;
+        if (end >= total) {
+            stale = true;
+            continue;
+        }
         const from = Math.max(0, start);
-        const to = Math.min(total - 1, end);
-        for (let i = from; i <= to; i++) coverage[i] = true;
+        for (let i = from; i <= end; i++) coverage[i] = true;
     }
+    if (stale) return { state: "stale" };
 
     let startMes = -1;
     for (let i = 0; i < total; i++) {

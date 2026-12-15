@@ -152,6 +152,11 @@ function renderNextLine(config, messages, ranges) {
             case "complete":
                 el.textContent = t("automation.nextComplete");
                 return;
+            case "stale":
+                // 已确认区间比当前聊天还长：多半是往回划/删楼，或重载只装了一半。
+                // 不显示「全部已完成」，否则用户看到的是「都对」，实际执行会报存档变了。
+                el.innerHTML = `<span class="cc-dash-note is-warn">${t("automation.nextStale")}</span>`;
+                return;
             case "empty":
                 el.textContent = t("automation.nextEmpty");
                 return;
@@ -365,14 +370,10 @@ export function refreshAutomationUi(force = false) {
         byId("hide").checked = config.hideAfterApprove;
     }
     updateOptions();
-    // 🚨 小熊猫：如果是因为分支切换导致的假死，只要没点过暂停，就强行显示为等待
-    if (config.reason === "manual-operation" || config.reason === "stale-tab") {
-        if (config.mode !== "manual") {
-            config.paused = false;
-            config.reason = "";
-            config.status = "idle";
-        }
-    }
+    // 这里以前会在重绘时把 paused/reason/status 强行改成「未暂停」，
+    // 治的是分支切换后的假死，代价是渲染函数在改业务状态：manual() 刚写进盘的
+    // paused=true 会被这一帧抹成 false，磁盘和内存各说一套。
+    // 复位现在只有一个权威位置——manual() 收尾（成功与抛错两条都撤）。
     const state =
         config.mode === "manual"
             ? "manual"
@@ -442,6 +443,10 @@ export function refreshAutomationUi(force = false) {
             } else if (predicted.state === "complete") {
                 percent = 100;
                 barState = "complete";
+            } else if (predicted.state === "stale") {
+                // 区间越界不是「做完了」，进度条别画满
+                percent = 0;
+                barState = "waiting";
             } else if (predicted.state === "waiting") {
                 const span = Math.max(
                     1,
@@ -469,15 +474,22 @@ export function refreshAutomationUi(force = false) {
         // 原文被改。现在原话留主行，原因译名挪到下面一行小字。
         const pausedByUser = config.paused && config.reason === "user-paused";
         const times = Number(lastError?.count) || 0;
+        // skip = 本机状态类（另一个标签页持锁、存档不同步、请求被中断、读盘失败）：
+        // 一次生成请求都没发出去，下一次触发就会自己重来。这些不该叫「失败」，
+        // 也不该用红字——否则页面一次重载就能让面板挂上一条「总结失败」。
+        // 老记录没有 level 字段，按 fail 处理（宁严勿宽）。
+        const isSkip = lastError?.level === "skip";
         let head = "";
         let hint = "";
         if (pausedByUser) {
             head = reasonText("user-paused");
         } else if (lastError) {
             head = `⚠️ ${
-                times >= 2
-                    ? t("automation.lastErrorRepeat", { n: times })
-                    : t("automation.lastError")
+                isSkip
+                    ? t("automation.lastSkip")
+                    : times >= 2
+                      ? t("automation.lastErrorRepeat", { n: times })
+                      : t("automation.lastError")
             }：${lastError.message || lastError.code}`;
             if (config.paused && config.reason) {
                 hint = `${t("automation.pausedReason")}：${reasonText(config.reason)}`;
@@ -496,9 +508,14 @@ export function refreshAutomationUi(force = false) {
         // 手动暂停不是故障，不上红字。
         // 颜色交给样式表按主题算：写死 #c0392b 在深色主题里发闷，
         // 和 2.15.13 那批「硬编码色」是同一个毛病。
+        // 三档：手动暂停 = 不染色；skip = 橙色留痕；真失败 = 红。
         reason.classList.toggle(
             "cc-reason-error",
-            Boolean(lastError) && !pausedByUser,
+            Boolean(lastError) && !pausedByUser && !isSkip,
+        );
+        reason.classList.toggle(
+            "cc-reason-notice",
+            Boolean(lastError) && !pausedByUser && isSkip,
         );
     }
     const settings = getSettings();

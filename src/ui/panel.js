@@ -772,7 +772,9 @@ async function copyText(text) {
 function showManualCopy(text) {
     const dialog = document.getElementById(ID.overlay);
     if (!dialog) return;
-    dialog.querySelector(".cc-copyfallback")?.remove();
+    // 同一个 dialog 上只留一个 cancel 监听：反复打开浮层时，
+    // 旧的监听如果只是 overlay.remove() 而没摘掉，会一层层堆在 dialog 上。
+    dialog.__ccCopyCancel?.();
     const overlay = document.createElement("section");
     overlay.className = "cc-copyfallback";
     overlay.setAttribute("role", "dialog");
@@ -798,7 +800,10 @@ function showManualCopy(text) {
     const close = () => {
         overlay.remove();
         dialog.removeEventListener("cancel", onCancel);
+        if (dialog.__ccCopyCancel === detach) dialog.__ccCopyCancel = null;
     };
+    const detach = () => dialog.removeEventListener("cancel", onCancel);
+    dialog.__ccCopyCancel = detach;
     dialog.addEventListener("cancel", onCancel);
     overlay.addEventListener("click", (event) => {
         // 点卡片外面才关，点文本框里是在选字
@@ -1493,7 +1498,7 @@ const CSS = `
 .cc-page[data-cc-page="workspace"]>.cc-group+.cc-card{margin-top:12px}.cc-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}.cc-card-head strong{font-size:13.5px;font-weight:600;letter-spacing:.01em}
 /* 块与块之间只有一种间距：12px（原先基础卡 10、组合 12、手机例外 10 三档并存） */
 .cc-card+.cc-card{margin-top:12px}
-#cc-automation-options{margin-top:10px}#cc-automation-hide-row{margin-top:10px}#cc-automation-profile{overflow-wrap:anywhere;margin-top:10px}#cc-automation-status{margin-bottom:10px}#cc-automation-reason:empty{display:none}#cc-automation-reason .cc-reason-hint{display:block;margin-top:2px;font-size:.9em;opacity:.72;font-weight:400;color:var(--cc-dim)}#cc-automation-reason.cc-reason-error{color:#c0392b}#cc-automation-reason.cc-reason-error{color:color-mix(in srgb,#e5534b 80%,var(--cc-text))}.cc-modal [hidden]{display:none!important}
+#cc-automation-options{margin-top:10px}#cc-automation-hide-row{margin-top:10px}#cc-automation-profile{overflow-wrap:anywhere;margin-top:10px}#cc-automation-status{margin-bottom:10px}#cc-automation-reason:empty{display:none}#cc-automation-reason .cc-reason-hint{display:block;margin-top:2px;font-size:.9em;opacity:.72;font-weight:400;color:var(--cc-dim)}#cc-automation-reason.cc-reason-error{color:#c0392b}#cc-automation-reason.cc-reason-error{color:color-mix(in srgb,#e5534b 80%,var(--cc-text))}#cc-automation-reason.cc-reason-notice{color:#b26a12}#cc-automation-reason.cc-reason-notice{color:color-mix(in srgb,#d9932f 78%,var(--cc-text))}.cc-modal [hidden]{display:none!important}
 #cc-automation-toggle{width:36px;min-height:36px;color:var(--cc-text);background:none;border:0;padding:0;flex-shrink:0}
 .cc-automation-title{display:flex;align-items:center;gap:10px;min-width:0}.cc-automation-title .cc-btn{flex-shrink:0}
 .cc-help-overlay{position:absolute;inset:0;z-index:12;display:flex;flex-direction:column;min-height:0;background:var(--cc-bg);color:var(--cc-text);border-radius:inherit;overflow:hidden}
