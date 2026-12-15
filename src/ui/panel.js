@@ -6,6 +6,7 @@ import {
     getRequestLog,
     clearRequestLog,
     formatRequestLog,
+    hasMultipleChats,
     requestKindLabel,
 } from "../services/request-log-service.js";
 import {
@@ -883,6 +884,8 @@ function renderRequestLog() {
         return;
     }
     box.classList.remove("cc-reqlog-empty");
+    // 混了不同聊天才在状态行尾巴标名字，同一个聊天不重复
+    const withChat = hasMultipleChats(list);
     // 最新的排在最上面，一眼就能看到刚刚那次
     list.slice()
         .reverse()
@@ -915,6 +918,12 @@ function renderRequestLog() {
             state.textContent = item.ok
                 ? "成功"
                 : `失败${item.code ? `（${item.code}）` : ""}`;
+            if (withChat && item.chat) {
+                const tag = document.createElement("span");
+                tag.className = "cc-reqlog-chat";
+                tag.textContent = `· ${item.chat}`;
+                state.appendChild(tag);
+            }
             row.appendChild(state);
 
             if (!item.ok && item.message) {
@@ -1425,6 +1434,7 @@ const CSS = `
 .cc-reqlog-state{margin-top:2px;font-weight:600}
 .cc-reqlog-ok .cc-reqlog-state{color:var(--cc-accent)}
 .cc-reqlog-fail .cc-reqlog-state{color:#e06c6c}
+.cc-reqlog-chat{margin-left:6px;font-weight:400;font-size:.92em;color:var(--cc-dim)}
 .cc-reqlog-msg{margin-top:2px;color:var(--cc-text);opacity:.85;word-break:break-all}
 /* 最近请求里的分段与控制台 */
 .cc-log-tabs{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}

@@ -65,13 +65,15 @@ function short(text, max = 160) {
  * 记一次请求。第一次调用是在请求结束后，参数都由调用方算好。
  * @param {{kind?: string, ok: boolean, ms?: number, model?: string,
  *          provider?: string, code?: string, message?: string,
- *          promptChars?: number, replyChars?: number, attempt?: number}} input
+ *          promptChars?: number, replyChars?: number, attempt?: number,
+ *          chat?: string}} input
  */
 export function recordRequest(input = {}) {
     const list = load();
     list.push({
         t: Date.now(),
         kind: short(input.kind || "summary", 20),
+        chat: short(input.chat || "", 12),
         ok: input.ok === true,
         ms: Math.max(0, Math.round(Number(input.ms) || 0)),
         model: short(input.model || "", 48),
@@ -88,6 +90,36 @@ export function recordRequest(input = {}) {
 
 export function getRequestLog() {
     return load().map((item) => ({ ...item }));
+}
+
+/**
+ * 当前聊天名。`chatId` 形如「聘江山·前传 - 2026-11-30@01h33m05s948ms」，
+ * 取「 - 」前半段就是人认得的那部分。
+ *
+ * 直接读 globalThis.SillyTavern，不 import core/context.js：那个模块会拖进
+ * `/scripts/extensions.js`，而这个 service 现在是零依赖的纯模块，node 里能直接跑。
+ */
+export function currentChatLabel() {
+    try {
+        const ctx = globalThis.SillyTavern?.getContext?.();
+        const id = String(ctx?.chatId || "").trim();
+        return id ? id.split(" - ")[0].trim() : "";
+    } catch {
+        return "";
+    }
+}
+
+/**
+ * 8 条里是否混了不同聊天。只有混了才在每行尾巴标名字——
+ * 全是同一个聊天时每行重复同一个名字只是噪声，和日期「跨天才加」是同一个道理。
+ */
+export function hasMultipleChats(list) {
+    const names = new Set(
+        (Array.isArray(list) ? list : [])
+            .map((item) => String(item?.chat || "").trim())
+            .filter(Boolean),
+    );
+    return names.size > 1;
 }
 
 export function clearRequestLog() {
@@ -125,6 +157,8 @@ export function formatRequestLog(source) {
     if (!list.length) return "";
     // 只有跨天才加日期，同一天加日期只是噪声
     const withDate = new Set(list.map((item) => dayKey(item.t))).size > 1;
+    // 只有混了不同聊天才标名字，同一个聊天每行重复只是噪声
+    const withChat = hasMultipleChats(list);
     return list
         .map((item) => {
             const state = item.ok
@@ -141,6 +175,7 @@ export function formatRequestLog(source) {
             if (item.replyChars) parts.push(`出 ${item.replyChars} 字`);
             parts.push(state);
             if (!item.ok && item.message) parts.push(item.message);
+            if (withChat && item.chat) parts.push(item.chat);
             return parts.join(" · ");
         })
         .join("\n");

@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.15.4] - 2026-12-16
+
+### Added
+
+- **请求日志带上聊天名。** 8 条记录是全酒馆共享的，在 A 聊天连着试几次再切到 B，剩下的条目里混着别人的。更麻烦的是把诊断贴出来时，看到「22:09 自动总结 ok」会当成当前聊天的成功。现在每条记录多存一个 `chat`（`chatId` 取「 - 」前半段，超 12 字截断）。
+- 显示只在**混了不同聊天**时才出现，落在每行状态行尾部（`成功 · 聘江山·前传`），淡灰、小一号。全是同一个聊天时不标——和「日期只在跨天时加」是同一个判断。拿不到聊天名就存空串，行为和以前完全一致。
+- 聊天名在**请求发起那一刻**取，不是等请求结束。自动总结要跑几十秒到一分多钟，用户在等待时切到别的聊天，结束时再取就会把标签记到别人头上。
+
+### Changed
+
+- 请求日志的限额没动：仍是 8 条、单条 12 字标签、`localStorage` 只多 0.2KB 左右。控制台仍是内存 200 条 / 落盘 20 条，都在原有上限内滚动丢弃。
+
+### Tests
+
+- `tests/request-log.test.mjs` 新增 3 例：`chatId` 解析与无上下文返回空串、单聊天不标 / 混聊天才标且落在行尾、`chat` 字段按实落库且超长截断。
+- 全量 37 个文件 265 例全绿；i18n 432 key 无缺失（本次不新增文案键）。
+
 ## [2.15.3] - 2026-12-16
 
 ### Fixed

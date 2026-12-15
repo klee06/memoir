@@ -1,7 +1,7 @@
 import { runStSummaryProvider } from "./providers/st-provider.js";
 import { runCustomSummaryProvider } from "./providers/custom-provider.js";
 import { isIndependentApiConfigured } from "../state/settings-store.js";
-import { recordRequest } from "./request-log-service.js";
+import { recordRequest, currentChatLabel } from "./request-log-service.js";
 import { withTransportRetry } from "./transport-retry.js";
 
 function promptCharsOf(request) {
@@ -27,8 +27,12 @@ function modelOf(settings) {
  * 自动三条链都走这个出口，包在这一层就不用每个调用点各写一遍。
  */
 export async function runSummaryProvider(request, settings, options = {}) {
+    // 聊天名在这里定下来，一次请求（含重试）用同一个值。
+    // 自动总结要跑几十秒到一分多，用户很可能在等待时切到别的聊天，
+    // 如果等请求结束再取，标签就会记成别人家的。
+    const chat = currentChatLabel();
     return withTransportRetry(
-        (attempt) => runSummaryProviderOnce(request, settings, { ...options, attempt }),
+        (attempt) => runSummaryProviderOnce(request, settings, { ...options, attempt, chat }),
         { signal: options.signal },
     );
 }
@@ -36,11 +40,12 @@ export async function runSummaryProvider(request, settings, options = {}) {
 async function runSummaryProviderOnce(
     request,
     settings,
-    { signal, automatic = false, kind = "summary", attempt = 1 } = {},
+    { signal, automatic = false, kind = "summary", attempt = 1, chat = "" } = {},
 ) {
     const startedAt = Date.now();
     const base = {
         kind,
+        chat,
         model: modelOf(settings),
         promptChars: promptCharsOf(request),
         attempt,
