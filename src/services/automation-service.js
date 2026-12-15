@@ -1113,6 +1113,7 @@ export function createAutomationService({
                         "another-tab",
                         "stale-tab",
                         "read-failed",
+                        "read-timeout",
                         "save-unconfirmed",
                     ].includes(config.reason)
                 ) {

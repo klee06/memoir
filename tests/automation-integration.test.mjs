@@ -340,3 +340,18 @@ test("cancelling during adoption leaves a recoverable transaction, never repeats
     await runtime.run();
     assert.equal(f.store.approvedRanges.length, 1);
 });
+
+test("read timeout pauses under its own reason and skips the closing re-read", async () => {
+    const f = await fixture();
+    const reads = [];
+    f.host.read = async (target) => {
+        reads.push(target);
+        throw Object.assign(new Error("read-timeout"), { code: "read-timeout" });
+    };
+    await service(f).run();
+    assert.equal(f.state.paused, true);
+    assert.equal(f.state.reason, "read-timeout");
+    // 跳过名单缺少 read-timeout 时，收尾核对会再读整份存档、再超时一次，
+    // 并把 reason 覆盖成别的东西。
+    assert.equal(reads.length, 1);
+});

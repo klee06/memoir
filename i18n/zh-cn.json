@@ -426,6 +426,7 @@
   "automation.reason.stale-tab": "聊天存档和当前页面不同步（常见于刚创建分支、刚生成完还没落盘，或另一个标签页刚改过）。一般再点一次就会自动落盘重试；仍不行请到【体检】区点「同步原聊天记忆」或刷新页面。",
   "automation.reason.legacy-floors": "这段聊天用的是旧版楼层编号（从 1 开始）。请先到【体检】区点「统一到 0 基准」，再继续自动总结，否则新旧编号会混在一起。",
   "automation.reason.read-failed": "无法读取已保存聊天，任务已停止。",
+  "automation.reason.read-timeout": "读取聊天文件超时。长聊天的存档很大，读盘会慢一些，进度没有丢，请稍后重试。",
   "automation.reason.save-failed": "保存这一步没有成功：酒馆没能把这段聊天写进磁盘。请确认酒馆页面侧没有报错提示、磁盘可写，然后再点一次。",
   "automation.reason.save-unconfirmed": "保存结果尚未确认，未继续自动隐藏。请核对中断操作。",
   "automation.reason.fusion-invalid-range": "融合序号或楼层标题与已采用范围不一致。请恢复原楼层标题，并选择已有总结块。",

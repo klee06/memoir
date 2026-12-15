@@ -426,6 +426,7 @@
   "automation.reason.stale-tab": "The saved chat is behind this page (common right after creating a branch or generating a reply). Retrying once usually saves and re-checks; if it persists, use \"Sync memory from original chat\" in the health area or reload.",
   "automation.reason.legacy-floors": "This chat still uses legacy floor numbering (starting at 1). Run \"Unify to 0-based\" in the health area first, otherwise old and new numbering will mix.",
   "automation.reason.read-failed": "Could not read the saved chat. Processing stopped.",
+  "automation.reason.read-timeout": "Reading the chat file timed out. Long chats take longer to load from disk. No progress was lost; please retry in a moment.",
   "automation.reason.save-failed": "Saving did not succeed: SillyTavern could not write this chat to disk. Check for errors in the page and that the disk is writable, then try again.",
   "automation.reason.save-unconfirmed": "Saving is not confirmed. Automatic hiding did not continue. Reconcile the interrupted operation.",
   "automation.reason.fusion-invalid-range": "Fusion selection or floor headings do not match the approved ranges. Restore the original headings and select existing summary blocks.",

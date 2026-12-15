@@ -68,3 +68,40 @@ test("native saving and generation are separate host capabilities", () => {
     saving = false;
     assert.equal(host.saving(), false);
 });
+
+function failingHost(error) {
+    return createAutomationHost({
+        getContext: () => ({ chatId: "file", characterId: 0,
+            characters: [{ name: "A", avatar: "a.png" }], getRequestHeaders: () => ({}) }),
+        isGenerating: () => false,
+        hideRange: async () => {},
+        locks: { request: async (_, __, fn) => fn({}) },
+        fetcher: async () => { throw error; },
+    });
+}
+
+test("readback timeout carries a readable code instead of a numeric DOMException code", async () => {
+    for (const name of ["TimeoutError", "AbortError"]) {
+        const timeout = new DOMException("signal timed out", name);
+        const host = failingHost(timeout);
+        await assert.rejects(host.read(host.identity()), (error) => {
+            assert.equal(error.code, "read-timeout");
+            assert.equal(typeof error.code, "string");
+            assert.equal(error.cause, timeout);
+            return true;
+        });
+    }
+});
+
+test("timeout wrapping does not relabel unrelated network failures", async () => {
+    const network = new TypeError("Failed to fetch");
+    const host = failingHost(network);
+    await assert.rejects(host.read(host.identity()), (error) => error === network);
+});
+
+test("our own string error codes pass through without being relabelled", async () => {
+    // DOMException 的 code 是数字 23；必须按字符串判，否则会把浏览器码当自家码透传。
+    const own = Object.assign(new Error("read-failed"), { code: "read-failed" });
+    const host = failingHost(own);
+    await assert.rejects(host.read(host.identity()), { code: "read-failed" });
+});

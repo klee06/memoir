@@ -4,6 +4,10 @@ import { EXTENSION_ID } from "../constants.js";
 const READBACK_TIMEOUT_MS = 1500;
 const READBACK_INTERVAL_MS = 120;
 
+// 读整份聊天文件的上限（毫秒）。实测 25MB / 242 楼，手机端一趟 3-8 秒，
+// 撞上流式生成还要排队。15 秒太紧，45 秒是留足后的值。
+const READ_TIMEOUT_MS = 45_000;
+
 // Host contracts checked against ST 1.19.0, 06bde939f:
 // st-context.js, chats.js hideChatMessageRange, script.js getChat/saveMetadata.
 export function getChatIdentity(context) {
@@ -69,32 +73,47 @@ export function createAutomationHost({
     };
 
     async function read(target) {
-        const response = await fetcher(
-            target.kind === "group" ? "/api/chats/group/get" : "/api/chats/get",
-            {
-                method: "POST",
-                cache: "no-store",
-                headers: getContext().getRequestHeaders(),
-                body: JSON.stringify(
-                    target.kind === "group"
-                        ? { id: target.file }
-                        : {
-                              ch_name: target.name,
-                              file_name: target.file,
-                              avatar_url: target.owner,
-                          },
-                ),
-                signal: AbortSignal.timeout(15000),
-            },
-        );
-        if (!response.ok) throw automationError("read-failed");
-        const data = await response.json();
-        if (!Array.isArray(data) || !data[0]?.chat_metadata)
-            throw automationError("read-failed");
-        return {
-            store: data[0].chat_metadata.extensions?.[EXTENSION_ID] || {},
-            messages: data.slice(1),
-        };
+        try {
+            const response = await fetcher(
+                target.kind === "group"
+                    ? "/api/chats/group/get"
+                    : "/api/chats/get",
+                {
+                    method: "POST",
+                    cache: "no-store",
+                    headers: getContext().getRequestHeaders(),
+                    body: JSON.stringify(
+                        target.kind === "group"
+                            ? { id: target.file }
+                            : {
+                                  ch_name: target.name,
+                                  file_name: target.file,
+                                  avatar_url: target.owner,
+                              },
+                    ),
+                    signal: AbortSignal.timeout(READ_TIMEOUT_MS),
+                },
+            );
+            if (!response.ok) throw automationError("read-failed");
+            const data = await response.json();
+            if (!Array.isArray(data) || !data[0]?.chat_metadata)
+                throw automationError("read-failed");
+            return {
+                store: data[0].chat_metadata.extensions?.[EXTENSION_ID] || {},
+                messages: data.slice(1),
+            };
+        } catch (error) {
+            // 自家错误码是字符串；DOMException 的 code 是数字 23，不能当自家码透传。
+            if (typeof error?.code === "string") throw error;
+            // AbortSignal.timeout 抛 TimeoutError（部分环境抛 AbortError）。
+            // 不包的话数字码会冒泡成 generation-failed，还会触发收尾的二次读。
+            if (error?.name === "TimeoutError" || error?.name === "AbortError") {
+                const wrapped = automationError("read-timeout");
+                wrapped.cause = error;
+                throw wrapped;
+            }
+            throw error;
+        }
     }
 
     async function save(target, verify) {

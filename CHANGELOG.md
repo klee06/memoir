@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.15.5] - 2026-12-16
+
+### Fixed
+
+- **读整份聊天文件不再 15 秒就放弃。** 上限提到 45 秒。实测一份 25.8MB / 242 楼的存档，读盘加逐行解析在 PC 上只要 160 毫秒，手机端一趟 3-8 秒——慢的不是算，是传 26MB 和等后端。撞上流式生成还要排队，15 秒经常不够。
+- **超时不再被当成「生成失败」。** 以前 `AbortSignal.timeout` 抛的是浏览器异常，`code` 是数字 23，上层只认字符串码，于是 reason 掉成 `generation-failed`，弹窗显示 `[错误代码: 23]`。现在在 `read()` 里把 `TimeoutError` / `AbortError` 包成 `read-timeout`，原始异常挂在 `cause` 上。
+- **超时后不再二次读同一份大文件。** 收尾核对的跳过名单补上 `read-timeout`。不加这一条，超时后会再读一次整份存档、再超时一次，并把真正的原因覆盖掉。
+- 分支存档的读盘上限同步改到 45 秒（读的同样是整份聊天）。
+
+### Changed
+
+- 工作台状态行改显示中文「读取聊天文件超时。长聊天的存档很大，读盘会慢一些，进度没有丢，请稍后重试。」新增 `automation.reason.read-timeout`，中英各一条。
+- 失败弹窗仍显示原始码 `read-timeout`，文案统一留到后续版本处理。
+
+### Tests
+
+- `tests/automation-host-adapter.test.mjs` 新增 3 例：超时（`TimeoutError` / `AbortError`）转成 `read-timeout` 且保留 `cause`；普通网络错误不被重新贴标签；自家字符串码原样透传（防止把 `DOMException` 的数字码 23 误当自家码）。
+- `tests/automation-integration.test.mjs` 新增 1 例：读超时后 `reason = read-timeout`、保持暂停、且只读一次。
+- 全量 37 个文件 263 例全绿（HEAD 原版实测 259 例，本次 +4）。i18n 静态扫描 432 key 无缺失，另新增 1 条按错误码拼接的动态 key。
+
 ## [2.15.4] - 2026-12-16
 
 ### Added
