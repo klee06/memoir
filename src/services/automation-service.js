@@ -1159,14 +1159,23 @@ export function createAutomationService({
                     }
                     return;
                 }
+                // 浏览器把中断报成 AbortError，数字码 20，name 才是可读的。
+                // 它不是接口故障：页面重载 / 切后台 / 网络层掐断都长这样，
+                // 当成 generation-failed 会把一次正常重载记成"总结失败"并停下自动化。
+                const isAbort =
+                    error?.name === "AbortError" ||
+                    error?.code === 20 ||
+                    error?.code === "ABORT_ERR";
                 const failureCode =
                     error?.code === "timeout"
                         ? "timeout"
                         : aborted
                           ? "cancelled"
-                          : typeof error.code === "string"
-                            ? error.code
-                            : "generation-failed";
+                          : isAbort
+                            ? "request-aborted"
+                            : typeof error.code === "string"
+                              ? error.code
+                              : "generation-failed";
 
                 // 读盘失败只是「这一次没法对账」，不是总结失败。
                 // 先静默重试一次；还失败就放弃本轮，回等待，不暂停、不弹窗。
@@ -1192,19 +1201,28 @@ export function createAutomationService({
                     return;
                 }
 
-                // 本机状态类失败：锁在别处、盘上对不上、收尾没确认。
+                // 本机状态类失败：锁在别处、盘上对不上、收尾没确认、请求被中断。
                 // 数据在这边内存里是好的，下一次保存自然会带上，不需要暂停，
                 // 也不需要重试——等下一次自然触发即可。
                 if (
                     failureCode === "another-tab" ||
                     failureCode === "stale-tab" ||
-                    failureCode === "save-unconfirmed"
+                    failureCode === "save-unconfirmed" ||
+                    failureCode === "request-aborted"
                 ) {
                     config.status = config.pending
                         ? "awaiting-review"
                         : "waiting";
                     config.reason = "";
                     config.paused = false;
+                    config.lastError = {
+                        code: failureCode,
+                        message:
+                            failureCode === "request-aborted"
+                                ? t("automation.reason.request-aborted")
+                                : t("automation.reason.read-unavailable"),
+                        at: Date.now(),
+                    };
                     notify();
                     console.warn(
                         `【Memoir】本轮跳过（${failureCode}），不暂停，等下次触发`,
@@ -1376,25 +1394,34 @@ export function createAutomationService({
             // 先清除以前排队的定时器，防止重复触发
             clearTimeout(timer);
             const scheduledEpoch = epoch;
+            let deferred = 0;
 
-            // 延迟 500 毫秒执行，让出主线程给酒馆去存盘，避免并发冲突
-            timer = setTimeout(() => {
+            const attempt = () => {
                 timer = null;
                 if (scheduledEpoch !== epoch) return;
 
-                // 如果插件正在干别的、或者暂停、或者待确认，直接跳过
                 const config = state();
+                // 「忙」和「不该跑」要分开：
+                //   忙 = 上一批还在收尾（写盘 + 注入同步），等一会儿就该能跑，
+                //        丢掉这次信号就没有第二次机会，自动化会停摆到下一句话；
+                //   不该跑 = manual / 暂停 / 待确认 / 草稿，这些要用户动手，
+                //        重试只会空转。
+                const blocked = active || manualBusy || host.busy();
                 if (
-                    active ||
-                    manualBusy ||
-                    host.busy() ||
+                    blocked ||
                     config.mode === "manual" ||
                     config.paused ||
                     config.pending ||
                     hasDraft()
                 ) {
+                    // 500ms × 20 = 10 秒，足够盖住大聊天的写盘和注入同步
+                    if (blocked && deferred < 20) {
+                        deferred += 1;
+                        timer = setTimeout(attempt, 500);
+                    }
                     return;
                 }
+                deferred = 0;
 
                 // 检查当前楼层是否满足条件
                 const selected = selectAutomaticRange(
@@ -1410,7 +1437,10 @@ export function createAutomationService({
                 if (selected.reason !== "waiting") {
                     void run();
                 }
-            }, 500); // 👈 毫秒单位，500 毫秒后执行
+            };
+
+            // 延迟 500 毫秒执行，让出主线程给酒馆去存盘，避免并发冲突
+            timer = setTimeout(attempt, 500); // 👈 毫秒单位，500 毫秒后执行
         },
         chatChanged() {
             cancel();

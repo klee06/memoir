@@ -156,6 +156,13 @@ function registerEventHandlers() {
             skipCheckbox.checked = false;
         }
         updateSettings({ skipZeroFloor: false });
+
+        // 重载聊天会把在排的续跑作废：chatChanged() 里的 cancel() 会让 epoch++，
+        // schedule() 的定时器到点发现 epoch 变了就直接返回，而 chatChanged 自己不重排。
+        // 结果是「楼层够了却一直不动」，要等到用户发下一句话才恢复。
+        // 等状态稳定后主动问一次——forceCheck 自带 20 秒等待窗口和清灰逻辑，
+        // 比在这里再写一套判断稳。manual 模式它内部会跳过。
+        setTimeout(() => forceCheck(), 1200);
     });
 
     // 🚨 终极唤醒：楼层有任何增删改就检查一次。

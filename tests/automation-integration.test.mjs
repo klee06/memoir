@@ -413,6 +413,65 @@ test("read failures give up after one retry without pausing", async () => {
     assert.ok(f.state.lastError?.message, "提示文案不应为空");
 });
 
+test("an aborted request returns to waiting instead of pausing", async () => {
+    const f = await fixture({
+        generate: async () => {
+            // 浏览器把中断报成 AbortError，数字码 20。
+            // 以前它会落到 generation-failed，一次页面重载就被记成"总结失败"。
+            throw Object.assign(new Error("signal is aborted without reason"), {
+                name: "AbortError",
+                code: 20,
+            });
+        },
+    });
+    const runtime = service(f);
+    await runtime.run();
+    assert.equal(f.state.paused, false);
+    assert.equal(f.state.status, "waiting");
+    assert.equal(f.state.lastError?.code, "request-aborted");
+    runtime.cancel();
+});
+
+test("schedule waits out a running batch instead of dropping the resume", async () => {
+    let release, entered;
+    const barrier = new Promise((resolve) => { release = resolve; });
+    const started = new Promise((resolve) => { entered = resolve; });
+    let f;
+    f = await fixture({
+        generate: async () => { entered(); await barrier; return f.draft; },
+    });
+    const runtime = service(f);
+    const first = runtime.run();
+    await started;
+    // 正在跑的时候排一次续跑。以前 attempt 看到 active 就 return，
+    // 这次信号永久丢失，只能等用户发下一句话。
+    runtime.schedule("resume-test-" + Date.now());
+    // 等被挡住的那一次 attempt 跑完并排好重试，再放开第一批，
+    // 这样"重试到点"的时刻一定落在第一批结束之后。
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    const before = f.readFreshCalls.length;
+    release();
+    await first;
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    runtime.cancel();
+    assert.ok(
+        f.readFreshCalls.length > before,
+        "忙完之后应当补跑一次对账，而不是把续跑信号丢掉",
+    );
+});
+
+test("schedule does not retry when automation is paused", async () => {
+    const f = await fixture();
+    const runtime = service(f);
+    f.state.paused = true;
+    f.state.reason = "user-paused";
+    const before = f.readFreshCalls.length;
+    runtime.schedule("paused-test-" + Date.now());
+    await new Promise((resolve) => setTimeout(resolve, 1400));
+    runtime.cancel();
+    assert.equal(f.readFreshCalls.length, before, "暂停是用户意图，不该自动重试");
+});
+
 test("hiding confirms by reading the disk instead of writing the chat file twice", async () => {
     const f = await fixture();
     f.state.hideAfterApprove = true;

@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.15.9] - 2026-12-16
+
+### Fixed
+
+- **楼层够了却不开始总结。** 打开聊天时插件自己排了两次检查：初始化后 1 秒的 `init-force`，和酒馆必然触发的 `CHAT_CHANGED`。后者会 `cancel()` 并把 `epoch` 加一，先到的那次就因为「排程代号过期」被丢弃。聊天小的时候两次都在几百毫秒内跑完，撞不上；26MB、241 楼的存档光重载就要几秒，必撞。
+- **换聊天后没人再问一次。** `chatChanged()` 只做了取消，没有重新排程。重载之后除非用户发一句话触发 `MESSAGE_SENT`，否则自动化就此停在这一轮，界面上「可以开始 / 237-238」摆着不动。现在换聊天的处理器末尾补一次 `forceCheck()`（延迟 1.2 秒，等存档和界面都就位）。
+- **页面重载被当成接口故障。** 重载会 `controller.abort()`，抛出的 `AbortError`（数字码 20）落进 `generation-failed`，按 2.15.8 的处理就是弹窗 + 暂停。一次正常刷新在插件眼里成了一次 API 故障。现在 `AbortError` 单独归为 `request-aborted`，和本机状态类失败同档：回等待、不暂停、留一条 `lastError`。
+- **忙的时候排程信号被直接丢弃。** `schedule()` 看到 `active` 非空就 `return`，那一轮永远丢失。现在被 `active` / `manualBusy` / `host.busy()` 挡住时会每 500 毫秒重试一次，最多 20 次（约 10 秒），跑完自然接上。
+
+### Changed
+
+- `i18n/zh-cn.json`、`en-us.json` 各新增一条 `automation.reason.request-aborted`（中英对齐，582 key）。
+- 三档失败分类补入第四类：读盘类（重试一次）、本机状态类 + `request-aborted`（不重试不暂停）、生成类（弹窗 + 暂停）。
+
+### Tests
+
+- `tests/automation-integration.test.mjs` 新增 3 例：`AbortError` 回等待不暂停、`schedule()` 忙时重试不丢信号、暂停时不重试。全量 277 例。
+
 ## [2.15.8] - 2026-12-16
 
 ### Fixed

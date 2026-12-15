@@ -427,6 +427,7 @@
   "automation.reason.legacy-floors": "This chat still uses legacy floor numbering (starting at 1). Run \"Unify to 0-based\" in the health area first, otherwise old and new numbering will mix.",
   "automation.reason.read-failed": "Could not read the saved chat. Processing stopped.",
   "automation.reason.read-unavailable": "Could not read the saved chat, so this round was skipped. Automation is not paused; it will try again on the next turn.",
+  "automation.reason.request-aborted": "The request was interrupted, so this round was skipped. This is usually a page reload, switching away, or a dropped connection. Automation is not paused.",
   "automation.reason.read-timeout": "Reading the chat file timed out. Long chats take longer to load from disk. No progress was lost; please retry in a moment.",
   "automation.reason.save-failed": "Saving did not succeed: SillyTavern could not write this chat to disk. Check for errors in the page and that the disk is writable, then try again.",
   "automation.reason.save-unconfirmed": "Saving is not confirmed. Automatic hiding did not continue. Reconcile the interrupted operation.",
