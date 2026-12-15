@@ -175,7 +175,7 @@ export function mountAutomationUi(service) {
         try { await fn(); refreshAutomationUi(true); }
         catch (error) {
             // 真实原因要能看见：控制台留全量，提示里带 code（认不出的 code 直接显示原文）
-            console.error("[memoir] 自动操作失败", error);
+            console.error("【Memoir】自动操作失败", error);
             const code = error?.code || "";
             runtime.state().reason = code || "generation-failed";
             const text = code

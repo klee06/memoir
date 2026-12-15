@@ -438,7 +438,7 @@ export function createAutomationActions({
                 throw automationError("stale-tab");
             }
             console.warn(
-                "[memoir] 消息指纹与存档不一致，但总结内容一致，继续提交",
+                "【Memoir】消息指纹与存档不一致，但总结内容一致，继续提交",
             );
         }
         await verifyApprovedSources(getStore(), host.context().chat);

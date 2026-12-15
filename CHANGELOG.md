@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.15.2] - 2026-12-15
+
+### Changed
+
+- **自家日志前缀统一成 `【Memoir】`。** 诊断里出现 `Error: {}` 这种空壳行时，没法判断是不是插件打的。默认档的筛选本来就是 `startsWith("【Memoir】")`，但写入端有三处没守规矩：`automation-ui.js` 和 `automation-service.js` 各一处写成小写 `[memoir]`，`segments-panel.js` 的 catch 块里是裸的 `console.error(e)`，连文案都没有。
+- 现在规则是确定的：**带 `【Memoir】` 的是插件自己，不带的都是酒馆或其他扩展**。`Error: {}` 这类不带前缀的行可以直接跳过。
+- 行为变化一处：`消息指纹与存档不一致，但总结内容一致，继续提交` 这条 warn 以前因为前缀不匹配进不了默认档，现在会显示。它本来就是排查需要的信号。
+
+### Tests
+
+- 新增 `tests/console-prefix.test.mjs` 2 例，直接扫源码：所有 `console.error` / `console.warn` 的首参数必须是 `【Memoir】` 开头的字面量，且源码里不得残留 `[memoir]`。以后再写偏会直接红。
+- 全量 35 个文件 251 例全绿；i18n 432 key 无缺失。
+
 ## [2.15.1] - 2026-12-15
 
 ### Fixed

@@ -337,7 +337,7 @@ export function refreshSegmentsPanel(force = false) {
                     notify("info", "已经是 0 基准，没有需要改的楼层号。");
                 }
             } catch (e) {
-                console.error(e);
+                console.error("【Memoir】强行保存失败", e);
                 notify("error", "强行保存失败: " + e.message);
             }
         },
