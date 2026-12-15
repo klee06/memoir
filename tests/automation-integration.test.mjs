@@ -355,3 +355,15 @@ test("read timeout pauses under its own reason and skips the closing re-read", a
     // 并把 reason 覆盖成别的东西。
     assert.equal(reads.length, 1);
 });
+
+test("hiding confirms by reading the disk instead of writing the chat file twice", async () => {
+    const f = await fixture();
+    f.state.hideAfterApprove = true;
+    const journal = await f.actions.commit({ key: "a" }, f.draft, summarySnapshot(f.store));
+    f.events.length = 0;
+    await f.actions.finish({ key: "a" }, journal);
+    // 原来 hide 之后还要再 save 一次整份存档；现在只读确认。
+    assert.equal(f.events.indexOf("confirm"), f.events.indexOf("hide") + 1);
+    // 只剩"进隐藏前记意图"和"终态"两次写。
+    assert.equal(f.events.filter((e) => e === "save").length, 2);
+});

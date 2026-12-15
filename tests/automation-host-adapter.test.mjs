@@ -105,3 +105,46 @@ test("our own string error codes pass through without being relabelled", async (
     const host = failingHost(own);
     await assert.rejects(host.read(host.identity()), { code: "read-failed" });
 });
+
+function recordingHost() {
+    const reads = [];
+    let writes = 0;
+    const host = createAutomationHost({
+        getContext: () => ({
+            chatId: "file", characterId: 0,
+            characters: [{ name: "A", avatar: "a.png" }],
+            getRequestHeaders: () => ({}),
+            saveChat: async () => { writes += 1; },
+        }),
+        isGenerating: () => false,
+        hideRange: async () => {},
+        locks: { request: async (_, __, fn) => fn({}) },
+        fetcher: async (url, options) => {
+            reads.push(JSON.parse(options.body));
+            return { ok: true, json: async () => [{ chat_metadata: { extensions: { chat_compactor: { task: 1 } } } }] };
+        },
+    });
+    return { host, reads, writes: () => writes };
+}
+
+test("confirm reads the disk without writing the chat file again", async () => {
+    const h = recordingHost();
+    const result = await h.host.confirm(h.host.identity(), (saved) => saved.store.task === 1);
+    assert.equal(h.writes(), 0);
+    assert.equal(h.reads.length, 1);
+    assert.equal(result.store.task, 1);
+});
+
+test("confirm still fails closed when the disk never matches", async () => {
+    const h = recordingHost();
+    await assert.rejects(h.host.confirm(h.host.identity(), () => false), { code: "save-unconfirmed" });
+    assert.equal(h.writes(), 0);
+});
+
+test("save can skip its own readback when the caller reads the disk itself", async () => {
+    const h = recordingHost();
+    const result = await h.host.save(h.host.identity(), () => true, { confirmWrite: false });
+    assert.equal(result, null);
+    assert.equal(h.writes(), 1);
+    assert.equal(h.reads.length, 0);
+});

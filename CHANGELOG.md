@@ -5,6 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.15.6] - 2026-12-16
+
+### Fixed
+
+- **隐藏楼层后不再把整份存档重写一遍。** `hideChatMessageRange` 末尾自己会 `saveChatConditional()`，盘上已经有结果了；memoir 紧接着又调 `saveChat()` + 回读，等于同一份 26MB 写两遍。现在抽出只读的 `confirm(target, verify)`，隐藏/还原之后先读盘取证据，确认不出来才补写一次。正常路径少一整份写入。
+- 四处都改了：自动采纳后隐藏（`finish`）、隐藏失败回滚（`finish` 的 catch）、恢复时还原（`recover`）、撤销时还原（`undo`）。
+- **撤销不再连写三次。** `undo()` 原来在「还原原状」后单独写一次 `originals-restored`，紧接着又写 `undone`。删掉中间那次：`recover()` 的还原分支本来就把 `undoing` 算作可恢复的中间态，崩溃窗口照样兜得住。
+- `syncDiskThenRead` 先落盘再读盘，落盘那次不再附带回读（`{ confirmWrite: false }`），省一次 26MB 读。
+
+### Changed
+
+- `host.save()` 多一个可选参数 `{ confirmWrite }`，默认 `true`，旧调用点行为不变。
+- `host` 新增 `confirm()`，语义是「只读确认，不写盘」。
+
+### Not done
+
+- 原计划的「元数据不全量写」取消。`saveMetadata()` 在 ST 里就是 `saveChatConditional()`，没有增量接口；21 处调用里 15 处已走 `saveMetadataDebounced`（ST 自己的防抖会合并），1 处楼层基准迁移必须立即写，剩下的都在低频操作上。没有可改的空间。
+
+### Tests
+
+- `tests/automation-host-adapter.test.mjs` 新增 3 例：`confirm` 不写盘且读一次即通过、确认不出来时抛 `save-unconfirmed`、`save({confirmWrite:false})` 写一次且不读。
+- `tests/automation-integration.test.mjs` 新增 1 例：隐藏后紧跟 `confirm`，整条 finish 链只剩两次写。
+- `tests/automation-fixture.mjs` 补齐 `confirm`。
+- 全量 37 个文件 267 例全绿（2.15.5 为 263 例）。
+
 ## [2.15.5] - 2026-12-16
 
 ### Fixed

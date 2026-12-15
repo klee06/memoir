@@ -210,7 +210,9 @@ function inSyncWithDisk({ host, getStore }, remote, config, { settingsOnly = fal
 async function syncDiskThenRead(host, target, remote) {
     if (!isKnownDocState(remote?.store)) return remote;
     try {
-        await host.save(target, () => true);
+        // 后面紧接着自己会读盘（下一行的 host.read），这里只要把内存写下去，
+        // 不必再回读一遍整份存档。
+        await host.save(target, () => true, { confirmWrite: false });
     } catch {
         /* 落盘失败就维持原样，后面照常比对 */
     }
@@ -255,6 +257,21 @@ export function createAutomationActions({
             phase: String(config?.journal?.phase || ""),
             pending: String(config?.pending?.id || ""),
         });
+
+    /**
+     * 隐藏/还原之后的确认。
+     * ST 的 hideChatMessageRange 末尾自己会 saveChatConditional，盘上已经有结果了。
+     * 这里先只读确认；确认不出来才补写一次——正常路径因此省掉一整份存档的写入，
+     * 也少一次撞上 ST 覆盖校验（要求输入 OVERWRITE）的机会。
+     */
+    async function confirmHidden(target, verify) {
+        try {
+            return await host.confirm(target, verify);
+        } catch (error) {
+            if (error?.code !== "save-unconfirmed") throw error;
+            return host.save(target, verify);
+        }
+    }
 
     const saveState = (target) => {
         // 🐼 获取版本
@@ -369,7 +386,7 @@ export function createAutomationActions({
                     throw automationError(
                         status?.reason || "injection-unavailable",
                     );
-                await host.save(
+                await confirmHidden(
                     target,
                     (saved) =>
                         sameSummary(saved.store, journal.after) &&
@@ -384,7 +401,7 @@ export function createAutomationActions({
                     config.paused = true;
                     // Keep the saved summary even when restoring original visibility fails.
                     await host.hide(target, journal.hiddenIndexes, false);
-                    await host.save(target, (saved) =>
+                    await confirmHidden(target, (saved) =>
                         journal.hiddenIndexes.every(
                             (index) =>
                                 saved.messages[index]?.is_system !== true,
@@ -637,7 +654,7 @@ export function createAutomationActions({
                 summarySnapshot(getStore()),
             );
             await host.hide(target, journal.hiddenIndexes, false);
-            await host.save(target, (saved) =>
+            await confirmHidden(target, (saved) =>
                 journal.hiddenIndexes.every(
                     (index) => saved.messages[index]?.is_system !== true,
                 ),
@@ -704,7 +721,7 @@ export function createAutomationActions({
         config.paused = true;
         await saveState(target);
         await host.hide(target, journal.hiddenIndexes, false);
-        await host.save(
+        await confirmHidden(
             target,
             (saved) =>
                 sameSummary(saved.store, journal.after) &&
@@ -712,8 +729,10 @@ export function createAutomationActions({
                     (index) => saved.messages[index]?.is_system !== true,
                 ),
         );
+        // 这里不单独为 "originals-restored" 再写一次：recover() 把这一阶段算作
+        // 可还原的中间态，紧接着的 saveTerminalPhase 会一次写到 "undone"。
+        // 中间的崩溃窗口由 recover 的还原分支兜住，结果一致。
         journal.phase = "originals-restored";
-        await saveState(target);
         Object.assign(getStore(), structuredClone(journal.before));
         config.reason = "";
         await syncInjection();

@@ -116,18 +116,12 @@ export function createAutomationHost({
         }
     }
 
-    async function save(target, verify) {
-        assertCurrent(target);
-        // The native saver can swallow errors. Only a fixed-target readback is evidence.
-        try {
-            await getContext().saveChat();
-        } catch (error) {
-            // 原生保存偶尔会抛裸错误（没有 code），这里补一个能读懂的码，
-            // 否则外面只能显示"自动操作失败"，看不出是保存这一步挂的。
-            const wrapped = automationError("save-failed");
-            wrapped.cause = error;
-            throw wrapped;
-        }
+    /**
+     * 只读确认：不写盘，只拿"盘上确实是这样"的证据。
+     * 原生 hideChatMessageRange / 原生保存已经落过盘，再写一遍等于把
+     * 整份存档（长聊天 26MB）重复压一次磁盘，还会多一次撞上 ST 覆盖校验的机会。
+     */
+    async function confirm(target, verify) {
         // 回读校验：ST 存盘是异步的，手机 IO 慢时第一次往往读到旧数据。
         // 短暂轮询，既能把"其实存上了"救回来，又不会把"真没存上"当成成功。
         let stored = await read(target);
@@ -150,11 +144,29 @@ export function createAutomationHost({
         return stored;
     }
 
+    async function save(target, verify, { confirmWrite = true } = {}) {
+        assertCurrent(target);
+        // The native saver can swallow errors. Only a fixed-target readback is evidence.
+        try {
+            await getContext().saveChat();
+        } catch (error) {
+            // 原生保存偶尔会抛裸错误（没有 code），这里补一个能读懂的码，
+            // 否则外面只能显示"自动操作失败"，看不出是保存这一步挂的。
+            const wrapped = automationError("save-failed");
+            wrapped.cause = error;
+            throw wrapped;
+        }
+        // 调用方紧跟着自己会读盘（例如 syncDiskThenRead），免掉这次多余的回读。
+        if (!confirmWrite) return null;
+        return confirm(target, verify);
+    }
+
     return {
         identity,
         assertCurrent,
         read,
         save,
+        confirm,
         context: getContext,
         busy: () => typeof isGenerating !== "function" || isGenerating(),
         saving: () => isSaving(),

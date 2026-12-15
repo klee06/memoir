@@ -18,6 +18,12 @@ export async function fixture(overrides = {}) {
             if (!verify(disk)) throw Object.assign(new Error("save-unconfirmed"), { code: "save-unconfirmed" });
             return disk;
         },
+        // 只读确认：模拟 ST 原生保存已经落过盘的情况，不刷新 disk。
+        confirm: async (_, verify) => {
+            events.push("confirm");
+            if (!verify(disk)) throw Object.assign(new Error("save-unconfirmed"), { code: "save-unconfirmed" });
+            return disk;
+        },
         hide: async (_, indexes, hidden) => {
             events.push(hidden ? "hide" : "unhide");
             indexes.forEach(index => { chat[index].is_system = hidden; });
