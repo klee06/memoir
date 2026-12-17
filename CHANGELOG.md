@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.15.19] - 2026-12-18
+
+> 这一版**不改任何触发逻辑**，执行链路与 2.15.18 完全一致，只做一件事：让「该总结却没动」这件事留下能查的证据。
+
+### Added
+
+- **诊断开头多一段「状态」快照。** 以前复制出来的诊断只有请求和控制台，看不到当时机器怎么想。现在先给三行结构化字段：`mode / batch / keep / paused / reason / status`、`floors / ranges(区间) / journal / pending / lastError`。只给字段，不带任何聊天正文，发出去不心疼。
+- **总楼层每次变化留一条日志。** `【Memoir】floors total=45`。判断「到底哪一刻楼层够了」以前只能靠翻存档时间轴手工重建，现在日志里直接有。
+- **两种「本轮没跑成」的原因变成常驻。** `waiting-save`（等存盘超时）与 `window-timeout`（检查窗口 20 秒到期仍在忙）不再参与 60 秒过期，一直挂在「下一批」那一行旁边，直到下一次真的跑完。文案分别是「存盘太慢，本轮没跑，再变时重试」「忙太久，本轮没跑，再变时重试」。
+
+### Fixed
+
+- **等酒馆存盘超时不再是完全静默的出口。** 锁内等存盘 5 秒等不到时，旧代码只把 `status` 写成 `waiting` 就 `return`：不写 `lastError`、不写 `lastSkip`、不打任何日志。面板上留下的是「等待 + 可以开始 + 一个字都没有」，事后无法复盘。现在会记下 `waiting-save` 和实际等了多少毫秒，并打一行 warn。
+- **本插件自己的日志不再被别的扩展挤掉。** 控制台是共用缓冲，200 格按别人的刷新速度只够一百秒；真机上排查「44 楼该总结却不动」时，Memoir 的 `judge`/`check` 一行不剩。现在另开一份只收【Memoir】打点与自家错误的环形（`MINE_MAX = 120`），主缓冲仍 200 格不动：`全部` 视图还是原始时间线，`仅插件与错误` 会把两份合并去重。诊断表头也写明「本插件 N 条」，一眼能看出是否被挤过。
+
+### Notes
+
+- 执行侧只新增一个参数 `saveWaitMs`（默认 5000，与旧行为逐字节一致），提出来是为了让测试能传几十毫秒。
+- 新增 6 个用例：自家日志抗冲刷、自家环形封顶、别人家的报错仍可见、存盘超时必留痕且不发起生成、存盘结束立刻对账、`noteSkip` 语义。全量 41 文件 316 例通过。
+
 ## [2.15.18] - 2026-12-16
 
 ### Fixed

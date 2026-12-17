@@ -79,8 +79,9 @@ test("consoleStats 数与错误数分开算，清空后归零", () => {
     const stats = consoleStats();
     assert.equal(stats.total, 3);
     assert.equal(stats.errors, 1);
+    assert.equal(stats.mine, 1, "错误也算要留的证据，进自家环形");
     clearConsoleLog();
-    assert.deepEqual(consoleStats(), { total: 0, errors: 0 });
+    assert.deepEqual(consoleStats(), { total: 0, mine: 0, errors: 0 });
 });
 
 test("重复装钩子只包一层，且原函数照常被调用", () => {

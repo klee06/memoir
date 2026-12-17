@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { describe } from "../src/services/console-log-service.js";
+import { describe, formatDiagnostics } from "../src/services/console-log-service.js";
 import { formatJudgeLine } from "../src/ui/automation-ui.js";
 import {
     formatRequestLog,
@@ -107,4 +107,23 @@ test("同一天的日志不带日期", () => {
 
 test("空列表返回空串，复制按钮据此提示", () => {
     assert.equal(formatRequestLog([]), "");
+});
+
+test("状态快照排在请求之前，且不带任何聊天正文", () => {
+    const text = formatDiagnostics({
+        version: "2.15.19",
+        stateText: "mode=auto-approve batch=20 keep=2 paused=false",
+        requestText: "10:22:30 · 自动总结 · 12.4s · ok",
+    });
+    assert.ok(text.includes("—— 状态 ——"));
+    assert.ok(
+        text.indexOf("—— 状态 ——") < text.indexOf("—— 请求"),
+        "先给机器怎么想的，再给请求明细",
+    );
+    assert.ok(text.includes("mode=auto-approve"));
+});
+
+test("没有状态快照时不出现空段", () => {
+    const text = formatDiagnostics({ version: "2.15.19", requestText: "x" });
+    assert.ok(!text.includes("—— 状态 ——"));
 });

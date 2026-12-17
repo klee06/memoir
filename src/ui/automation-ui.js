@@ -84,12 +84,25 @@ const BLOCK_TEXT = {
     editing: "automation.block.editing",
     draft: "automation.block.draft",
     pending: "automation.block.pending",
+    // 这两条是「这次真的没跑成」的硬证据：等存盘超时、检查窗口到期。
+    // 别的拦截是「暂时等一等」，60 秒后自己消失没关系；这两条一旦消失，
+    // 面板就只剩「可以开始」四个字，用户完全不知道发生过什么。
+    "waiting-save": "automation.block.waitingSave",
+    "window-timeout": "automation.block.windowTimeout",
 };
+
+/** 常驻码：不参与 60 秒过期，一直挂到下一次真的跑完 */
+const PERSISTENT_BLOCK_CODES = new Set(["waiting-save", "window-timeout"]);
 
 function blockNote(skip) {
     if (!skip?.code) return "";
-    if (Date.now() - Number(skip.at || 0) > 60000) return "";
     const code = String(skip.code);
+    if (
+        !PERSISTENT_BLOCK_CODES.has(code) &&
+        Date.now() - Number(skip.at || 0) > 60000
+    ) {
+        return "";
+    }
     if (code.startsWith("journal-")) return t("automation.block.journal");
     const key = BLOCK_TEXT[code];
     return key ? t(key) : "";

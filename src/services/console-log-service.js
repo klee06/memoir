@@ -14,6 +14,17 @@ const STORAGE_KEY = "memoir:consoleLog:v1";
 
 export const CONSOLE_MAX = 200;
 export const ERROR_PERSIST_MAX = 20;
+/**
+ * 自己的痕迹单独留一份，不跟别人抢那 200 格。
+ *
+ * 主缓冲是共用的：别的扩展每秒能刷两行，200 条只够一百秒。真机上就发生过
+ * 「该跑没跑」去查日志时，Memoir 自己的 judge / check 一行不剩，全被别人的
+ * DOM 日志挤出去了——排查时最需要的恰恰是这段被挤掉的。
+ *
+ * 所以另开一个只收【Memoir】打点和自家错误的环形（MINE_MAX 条，约十分钟），
+ * 主缓冲照旧 200 条不动：`all` 视图仍是原始时间线，"仅插件与错误"则合并两边。
+ */
+export const MINE_MAX = 120;
 const TEXT_MAX = 300;
 
 const LEVEL_TAG = { error: "E", warn: "W", info: "I", debug: "D", log: "L" };
@@ -24,6 +35,9 @@ function bucket() {
         g[BUCKET] = {
             buf: [],
             start: 0,
+            // 自家条目的第二份（只收【Memoir】与自家错误），见 MINE_MAX
+            mine: [],
+            mineStart: 0,
             captured: false,
             listeners: false,
             persistTimer: null,
@@ -174,6 +188,29 @@ function snapshot() {
     return buf.slice(state.start).concat(buf.slice(0, state.start));
 }
 
+/** 自家那份环形的快照，按旧到新；满了同样从 mineStart 处绕回去 */
+function snapshotMine() {
+    const state = bucket();
+    if (!Array.isArray(state.mine)) state.mine = [];
+    const list = state.mine;
+    if (list.length < MINE_MAX) return list.slice();
+    const start = Number(state.mineStart) || 0;
+    return list.slice(start).concat(list.slice(0, start));
+}
+
+/** 只被 pushConsoleEntry 调用：进了主缓冲的自家条目，再进一份自家的环形 */
+function pushMine(entry) {
+    const state = bucket();
+    if (!Array.isArray(state.mine)) state.mine = [];
+    if (state.mine.length < MINE_MAX) {
+        state.mine.push(entry);
+        return;
+    }
+    const start = Number(state.mineStart) || 0;
+    state.mine[start] = entry;
+    state.mineStart = (start + 1) % MINE_MAX;
+}
+
 function restore() {
     const state = bucket();
     if (state.restored) return;
@@ -194,6 +231,10 @@ function restore() {
         // 刷新的新内容从头开始，恢复的旧记录排在前面
         state.buf = older.slice();
         state.start = 0;
+        // 恢复出来的全是我们自己的（落盘前已按前缀筛过），自家的环形也跟着种一份，
+        // 否则刷新一次就把上次崩在哪的上下文丢了
+        state.mine = older.slice(-MINE_MAX);
+        state.mineStart = 0;
     } catch {
         /* 读不出来就当没有 */
     }
@@ -219,6 +260,8 @@ export function pushConsoleEntry(input = {}) {
         state.buf[state.start] = entry;
         state.start = (state.start + 1) % CONSOLE_MAX;
     }
+    // 自家条目在主缓冲里会被别人的高频日志挤出去，这份是"挤不掉"的备份
+    if (isImportant(entry)) pushMine(entry);
     if (isImportant(entry)) schedulePersist();
     return entry;
 }
@@ -227,9 +270,16 @@ export function pushConsoleEntry(input = {}) {
 export function getConsoleLog({ all = false } = {}) {
     restore();
     const list = snapshot();
-    return (all ? list : list.filter(isImportant)).map((item) => ({
-        ...item,
-    }));
+    if (all) return list.map((item) => ({ ...item }));
+    // 主缓冲里现存的 + 自家环形里被挤掉的，按时间合并去重。
+    // 同一个 entry 对象同时进两个环，用引用去重最省事，也不用额外算 key。
+    const merged = new Set(snapshotMine());
+    for (const item of list) {
+        if (isImportant(item)) merged.add(item);
+    }
+    return [...merged]
+        .sort((a, b) => Number(a.t) - Number(b.t))
+        .map((item) => ({ ...item }));
 }
 
 export function consoleStats() {
@@ -237,6 +287,8 @@ export function consoleStats() {
     const list = snapshot();
     return {
         total: list.length,
+        // 自家条目的存活数：和 total 一起看，才知道"是不是被挤掉了"
+        mine: snapshotMine().length,
         errors: list.filter((item) => item.level === "error").length,
     };
 }
@@ -245,6 +297,8 @@ export function clearConsoleLog() {
     const state = bucket();
     state.buf = [];
     state.start = 0;
+    state.mine = [];
+    state.mineStart = 0;
     state.restored = true;
     if (state.persistTimer != null) {
         try {
@@ -330,6 +384,7 @@ export function formatDiagnostics({
     version = "",
     header = "",
     chat = "",
+    stateText = "",
     requestText = "",
     requestLimit = 0,
     all = false,
@@ -340,14 +395,21 @@ export function formatDiagnostics({
     // 第一行带聊天名：诊断发出去以后，对方第一眼就知道是哪份存档
     if (version) lines.push(`memoir ${version}${chat ? ` · ${chat}` : ""}`);
     if (header) lines.push(header);
+    // 状态快照排在请求之前：它是"当时机器怎么想的"，比事后那几条请求更能定性
+    if (stateText) {
+        lines.push("—— 状态 ——");
+        lines.push(stateText);
+    }
     // 条数由调用方传（它才知道请求日志的容量），这里不 import 请求日志，
     // 避免两个服务互相依赖。
     lines.push(requestLimit > 0 ? `—— 请求（最近 ${requestLimit} 次）——` : "—— 请求 ——");
     lines.push(requestText || "（还没有记录）");
     lines.push(
-        `—— 控制台（显示 ${shown} 条 / 共 ${stats.total} 条 · ${
-            all ? "全部原文" : "仅插件与错误"
-        } · 其中 ${stats.errors} 条错误）——`,
+        `—— 控制台（显示 ${shown} 条 / 共 ${stats.total} 条 · 本插件 ${
+            stats.mine
+        } 条 · ${all ? "全部原文" : "仅插件与错误"} · 其中 ${
+            stats.errors
+        } 条错误）——`,
     );
     lines.push(formatConsoleLog({ all }) || "（没有记录）");
     return lines.join("\n");

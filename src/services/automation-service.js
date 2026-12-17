@@ -885,6 +885,9 @@ export function createAutomationService({
     scheduleFastLimit = 20,
     scheduleSlowMs = 30000,
     scheduleSlowLimit = 2,
+    // 锁内等酒馆存盘的上限。默认仍是 5 秒，一行行为不变；
+    // 提成参数只为让测试传几十毫秒，不必真等 5 秒。
+    saveWaitMs = 5000,
 }) {
     let epoch = 0;
     let timer = null;
@@ -1137,18 +1140,38 @@ export function createAutomationService({
             await host.lock(target, async () => {
                 const store = getStore();
                 const snapshot = summarySnapshot(store);
-                const deadline = Date.now() + 5000;
+                const saveWaitStart = Date.now();
+                const deadline = saveWaitStart + saveWaitMs;
+                const waitedMs = () => Date.now() - saveWaitStart;
                 let observedSave = false,
                     consistent = false;
                 for (let attempt = 0; attempt < 3; attempt++) {
                     while (host.saving?.()) {
                         observedSave = true;
                         if (Date.now() >= deadline) {
+                            // 2.15.19 之前这里是唯一「什么都不留」的出口：只改状态，
+                            // 不写 lastError、不写 lastSkip。面板上就是
+                            // 「等待 + 可以开始 + 一个字都没有」，事后无法复盘——
+                            // 真机上「44 楼该总结却不动」能被查到，靠的就是这一行。
                             config.status = "waiting";
+                            lastSkip = {
+                                code: "waiting-save",
+                                at: Date.now(),
+                                ms: waitedMs(),
+                            };
+                            console.warn(
+                                `【Memoir】等酒馆存盘超时 ${waitedMs()}ms，本轮未执行，楼层再变时会重试`,
+                            );
                             return;
                         }
                         await waitForCheck(signal);
                         host.assertCurrent(target);
+                    }
+                    // 等过存盘但没超时：记一行，区分「被存盘拖慢」和「压根没跑」
+                    if (attempt === 0 && waitedMs() >= 300) {
+                        console.info(
+                            `【Memoir】等存盘 ${waitedMs()}ms 后开始对账`,
+                        );
                     }
                     const remote = await host.readFresh(target);
                     host.assertCurrent(target);
@@ -1508,6 +1531,18 @@ export function createAutomationService({
         /** 最近一次 execute() 没跑成的原因，UI 与调用方都读这个 */
         get lastSkip() {
             return lastSkip;
+        },
+        /**
+         * 由事件层补写「这次为什么没跑成」。
+         *
+         * 检查窗口到期、仍在忙这件事只有 app.js 知道，服务内部看不见；
+         * 不写下来，面板就只能显示「可以开始」而没有原因，事后再也查不到。
+         * 下一次 execute() 开头会把 lastSkip 清空，所以这条不会永久挂着。
+         */
+        noteSkip(code, extra = {}) {
+            if (!code) return;
+            lastSkip = { code, at: Date.now(), ...extra };
+            notify();
         },
         get committing() {
             return stage === "committing" || stage === "hiding";

@@ -559,6 +559,8 @@
   "automation.block.draft": "an unhandled draft exists",
   "automation.block.pending": "a draft is waiting for confirmation",
   "automation.block.journal": "the last batch was not saved, try recover",
+  "automation.block.waitingSave": "save too slow, skipped this round, retries on next change",
+  "automation.block.windowTimeout": "busy too long, skipped this round, retries on next change",
   "automation.history.undoEmpty": "only one summary so far, nothing earlier",
   "automation.history.undoFloor": "already at the earliest step",
   "automation.history.redoEnd": "already at the latest step",

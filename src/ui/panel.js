@@ -829,6 +829,36 @@ function showManualCopy(text) {
     notify("warning", t("settings.diagnosticsManual"));
 }
 
+function buildStateSnapshot() {
+    // 只给结构化字段，不带任何聊天正文：诊断要能发出去不心疼。
+    // 直接读 chatMetadata，不 import 自动化服务——这里只是"拍照"，不该触发任何逻辑。
+    try {
+        const ctx = globalThis.SillyTavern?.getContext?.();
+        const store = ctx?.chatMetadata?.extensions?.chat_compactor || {};
+        const auto = store.automation || {};
+        const ranges = Array.isArray(store.approvedRanges)
+            ? store.approvedRanges
+            : [];
+        const total = Array.isArray(ctx?.chat) ? ctx.chat.length : 0;
+        const rangeText = ranges.length
+            ? ranges.map((item) => `${item.startMes}-${item.endMes}`).join(" ")
+            : "-";
+        const journalPhase = auto.journal?.phase || "-";
+        return [
+            `mode=${auto.mode || "-"} batch=${
+                auto.batchSize ?? "-"
+            } keep=${auto.keepRecent ?? "-"} paused=${
+                auto.paused === true ? "true" : "false"
+            } reason=${auto.reason || "-"} status=${auto.status || "-"}`,
+            `floors=${total} ranges=${ranges.length}(${rangeText}) journal=${journalPhase} pending=${
+                auto.pending ? "yes" : "no"
+            } lastError=${auto.lastError?.code || "-"}`,
+        ].join("\n");
+    } catch {
+        return "";
+    }
+}
+
 function buildDiagnostics() {
     const now = new Date();
     const p = (n) => String(n).padStart(2, "0");
@@ -838,6 +868,7 @@ function buildDiagnostics() {
         header,
         // 发出去时对方第一眼要知道是哪份存档
         chat: currentChatLabel(),
+        stateText: buildStateSnapshot(),
         requestText: formatRequestLog(),
         requestLimit: REQUEST_LOG_MAX,
         all: logFilter === "all",

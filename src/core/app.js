@@ -186,6 +186,9 @@ function registerEventHandlers() {
     const CHECK_STEP_MS = 500;
     let checkTimer = null;
     let checkDeadline = 0;
+    // 总楼层上次记下来的值。只记变化，不逐次刷屏——
+    // 「到底哪一刻楼层够了」是排查「该总结不动」时最缺的一条证据。
+    let lastLoggedTotal = -1;
 
     // 只有这些事件真的改变了楼层结构，才允许打断正在跑的批次
     const STRUCTURAL_EVENTS = new Set([
@@ -196,6 +199,18 @@ function registerEventHandlers() {
 
     const forceCheck = ({ structural = false } = {}) => {
         const config = automation.state();
+        try {
+            const total = getChatMessages().length;
+            if (total !== lastLoggedTotal) {
+                // 首次只记基线，不刷一行；之后每次变化都留一条带时刻的痕迹
+                if (lastLoggedTotal >= 0) {
+                    console.log(`【Memoir】floors total=${total}`);
+                }
+                lastLoggedTotal = total;
+            }
+        } catch {
+            // 读楼层失败不影响检查本身
+        }
         // 清灰只在没有任务在跑的时候做。committing / hiding 阶段抹 journal，
         // 会让另一页收尾时对不上账，那一段交给卡死检测和恢复入口。
         if (config.mode !== "manual" && !automation.busy) {
@@ -226,6 +241,16 @@ function registerEventHandlers() {
         const tick = () => {
             checkTimer = null;
             if (Date.now() > checkDeadline) {
+                // 窗口到期不等于「没事」：很可能一直在忙。把原因写下来，
+                // 面板才会显示为什么没动，而不是一句光秃秃的「可以开始」。
+                // 只在原来的出口是「忙」或空的时候覆盖，别抹掉更有信息量的码。
+                const previous = automation.lastSkip?.code;
+                if (
+                    !previous ||
+                    ["host-busy", "running", "manual-busy"].includes(previous)
+                ) {
+                    automation.noteSkip?.("window-timeout");
+                }
                 console.log("【Memoir】check end result=timeout");
                 return;
             }

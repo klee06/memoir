@@ -559,6 +559,8 @@
   "automation.block.draft": "有未处理的草稿",
   "automation.block.pending": "有一份待确认的草稿",
   "automation.block.journal": "上一批收尾未确认，先点恢复",
+  "automation.block.waitingSave": "存盘太慢，本轮没跑，再变时重试",
+  "automation.block.windowTimeout": "忙太久，本轮没跑，再变时重试",
   "automation.history.undoEmpty": "只有一段总结，没有更早的步骤",
   "automation.history.undoFloor": "已经是最早的一步",
   "automation.history.redoEnd": "已经是最新的一步",
