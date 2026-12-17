@@ -194,6 +194,10 @@ export function bindDraftPanel() {
                     rejectDraft(draft?.id);
                     const runtime = getAutomationRuntime();
                     if (draft?.origin === "automation" && runtime) {
+                        // 待审凭证要一起清：清了才落回「可以重新生成」，
+                        // 否则「恢复并检查一批」会被 skip("pending") 拦下，
+                        // 看着像点了按钮没反应。
+                        runtime.state().pending = null;
                         runtime.state().paused = true;
                         runtime.state().reason = "draft-discarded";
                         runtime.state().status = "paused";

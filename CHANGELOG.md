@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.15.23] - 2026-12-18
+
+> 2.15.22 的尾巴：待审凭证保住之后，「丢弃重来」也必须把它清掉，否则恢复按钮会被自己拦住。
+
+### Fixed
+
+- **「丢弃重来」会清掉待审凭证 `pending`。** 它只把状态写成 `paused / draft-discarded`，凭证还挂在 `config.pending` 上；而 2.15.22 起 `skip("pending")` 真的生效，于是「恢复并检查一批」会被自己的旧凭证挡住，表现成「点了没反应」。现在驳回时一并清空，恢复即按下次判定重来。
+
 ## [2.15.22] - 2026-12-18
 
 > 2.15.21 只修了一半：执行侧认了「待审」这个中间态，事件层清灰块没认，于是同一段楼层生成了两份草稿，后一份把前一份覆盖掉。

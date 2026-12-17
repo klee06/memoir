@@ -73,3 +73,9 @@ if (mode !== "manual" && reason !== "user-paused" && !busy) {
 
 - 全量 `run-all.ps1`：**44 文件 / 335 例 / 0 失败**（2.15.21：43 / 328）。
 - 新增 `tests/automation-guard.test.mjs`（6 例）；`automation-idle-event.test.mjs` 9 例，新增「待审状态本身也不能被抹掉」「事件叫醒后仍忙走短退避」两条。
+
+## 2.6 追加（2.15.23）
+
+待审凭证保住之后暴露出配套动作的缺口：**「丢弃重来」没有清 `pending`**。它只写 `paused / draft-discarded`，凭证还挂在 `config.pending` 上；2.15.22 起 `skip("pending")` 真正生效，于是用户点「恢复并检查一批」会被自己的旧凭证挡住，表现成「点了没反应」。
+
+修法：`draft-panel.js` 的驳回分支在写状态前 `runtime.state().pending = null`，与 `commit()` 里「采用即清」对齐。确认采用走 `commit()`（本来就会清），换聊天走 `pendingIsForeign`（异聊才清），三条出口都齐了。
