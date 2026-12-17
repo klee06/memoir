@@ -552,6 +552,7 @@
   "automation.nextManual": "Estimated range",
   "automation.nextManualNote": "About {size} floors, adjustable",
   "automation.nextReady": "ready to start",
+  "automation.nextPending": "waiting for you to confirm the draft",
   "automation.block.hostBusy": "waiting for SillyTavern to finish saving",
   "automation.block.running": "the previous batch is still running",
   "automation.block.manualBusy": "a manual operation is running",

@@ -552,6 +552,7 @@
   "automation.nextManual": "预计区间",
   "automation.nextManualNote": "每次约 {size} 楼，可手动调整",
   "automation.nextReady": "可以开始",
+  "automation.nextPending": "等你确认这份草稿",
   "automation.block.hostBusy": "正在等酒馆存盘",
   "automation.block.running": "上一批还在跑",
   "automation.block.manualBusy": "正在执行手动操作",

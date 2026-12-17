@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+    decideCheckAction,
     isAwaitingReview,
     isJournalSettled,
     isJournalTerminal,
@@ -122,4 +123,22 @@ test("撤销认的阶段与 undo() 入口一致", () => {
     assert.equal(isJournalUndoable("invalidated"), false);
     assert.equal(isJournalUndoable("committing"), false);
     assert.equal(isJournalUndoable(undefined), false);
+});
+
+test("读到半自动要复读一次：一次读数不算结论", () => {
+    // 切聊天 / 刚加载完的一瞬间，state() 会短暂返回出厂默认（mode=manual）。
+    // 只凭一次读数就收工，日志会写成 manual-mode（真实模式可能是草稿或自动），
+    // 这一次该跑的机会也一起丢掉。所以第一次只回 recheck，隔一拍再读。
+    assert.equal(decideCheckAction({ ...base, mode: "manual" }), "recheck");
+    assert.equal(
+        decideCheckAction({ ...base, mode: "manual" }, { manualConfirmed: true }),
+        "manual",
+    );
+    // 非半自动一次就够；复读标记不该影响它们
+    assert.equal(decideCheckAction({ ...base }), "run");
+    assert.equal(decideCheckAction({ ...base }, { manualConfirmed: true }), "run");
+    assert.equal(decideCheckAction({ ...base, mode: "draft" }), "run");
+    // 拿不到配置时别拦，交给执行侧报 no-chat
+    assert.equal(decideCheckAction(null), "run");
+    assert.equal(decideCheckAction(undefined), "run");
 });

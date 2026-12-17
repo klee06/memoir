@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.15.25] - 2026-12-18
+
+> 2.15.24 真机验收时抓到的两处「自己跟自己打架」：切聊天那一拍按半自动收了工、
+> 待审时又告诉你「可以开始」。都是显示与判定不一致，没有一次是新功能。
+
+### Fixed
+
+- **切聊天 / 刚加载完的那一拍不再被读成半自动。** 元数据还没落位时 `state()` 会短暂返回出厂默认（`mode=manual`），原来凭这一眼就 `schedule()` 收工：日志印 `check end result=scheduled`，而前后两条 `judge` 报的都是真实模式（草稿/自动），排查时会被带偏；这一拍本该开跑的机会也一起丢了。现在第一次读到 `manual` 只算「存疑」（`decideCheckAction` → `recheck`），隔一拍复读，两次都 `manual` 才认；瞬时误读的那一拍会拿到真实配置，该跑就跑。半自动本来不自动跑，多等这半秒不改变任何行为。
+- **半自动的收尾不再冒充「已排上定时器」。** 半自动下 `schedule()` 走到 `attempt()` 也会被同一道 `mode` 闸门挡回来，排一次纯属空转；现在直接写 `check end result=manual-mode`，日志说人话。
+- **空 `chatKey` 不许把存档重置成出厂默认。** `ensureAutomation(store, "")`（没选聊天、聊天还在加载、切聊天的半路上）原来会判成「不属于这份存档」，把真实的 `mode / pending / journal` 整份改写成 `manual + null`；调用方紧接着存一次盘，待审草稿就凭空没了。现在空 key 一律当「归属未知，别动」，等真 key 到了再补归属；真正换了文件名（归属明确不同）照旧从出厂默认开始。
+- **待审时面板不再说「可以开始」。** 有凭证时「下一批 0–1 可以开始 · 有一份待确认的草稿」两句互相打架——执行侧第一道闸就停在 `pending` 上，什么都不会开始。现在这一行直接写「等你确认这份草稿」，并亮出这份草稿自己的区间（`automation.nextPending`）。
+- **丢弃 / 采用之后不再挂着「有一份待确认的草稿」。** 那句话来自上一次 `execute()` 留下的 `lastSkip`（一分钟内有效）。凭证清空之后这一分钟里它还在，于是「可以开始 · 有一份待确认的草稿」又出现了——草稿明明已经被你自己丢掉了。现在 `pending` 这一种原因不进「可以开始」那一行：真有本聊天的草稿时，待审分支已经把区间列出来了；能走到「可以开始」还挂着 `pending`，只可能是旧痕迹。
+
+### Notes
+
+- 这一版只有判据与文案，没有动调度参数、没有动 `pending` / `journal` 的语义。
+- 新增 7 例（guard 12→13、store 4→6、新增 next-pending 4 例），全量 45 文件 359 例通过；i18n 引用 447 键、zh/en 缺失 0；布局检查 30/30、3/3、99/99。
+- 真机复验（酒馆 1.19.1，同一份存档连续切进切出）：待审时面板显示「等你确认这份草稿」且日志只有 `exec skip=pending`；反复切换聊天全程没有出现过 `scheduled`；「丢弃重来」后状态转「已暂停」，下一个事件报 `exec skip=draft-discarded`，且「可以开始」后面不再带那句假的待审原因；`pending.id / createdAt` 在整个过程中一字未变。
+- 未在本机验的一条：「长回复超过 8 秒」的兜底唤醒——这台酒馆没连 API，生不出长回复，只有 `automation-idle-event` 等 13 例单测覆盖；`journal=saved` 时撤销可点沿用 2.15.24 的真机结论（本版没改这条判据）。
+
 ## [2.15.24] - 2026-12-18
 
 > 2.15.22 把「该不该清灰」收成一份实现，这一版收的是它的判据和它旁边那几份各自为政的名单：

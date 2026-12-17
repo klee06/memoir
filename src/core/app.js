@@ -1,6 +1,7 @@
 import { initializeI18n } from "../i18n.js";
 import { getCurrentDraft } from "../services/approval-service.js";
 import {
+    decideCheckAction,
     isJournalSettled,
     isPendingForeign,
     shouldResetLock,
@@ -224,6 +225,10 @@ function registerEventHandlers() {
     let lastLoggedTotal = -1;
     // 窗口到期后转交一次的节流时刻：每 15 秒最多转交一次，避免形成检查风暴
     let lastDeferAt = 0;
+    // 「读到半自动」是不是已经复读过一次。切聊天 / 加载中的一个瞬时读数
+    // 不能当结论（见 automation-guard 的 decideCheckAction），所以一个窗口里
+    // 第一次读到 manual 只记一笔，隔一拍再读一次。
+    let manualConfirmed = false;
 
     // 只有这些事件真的改变了楼层结构，才允许打断正在跑的批次
     const STRUCTURAL_EVENTS = new Set([
@@ -314,9 +319,22 @@ function registerEventHandlers() {
                 return;
             }
             const latest = automation.state();
-            if (latest.mode === "manual") {
-                automation.schedule("force-" + Date.now());
-                console.log("【Memoir】check end result=scheduled");
+            const action = decideCheckAction(latest, { manualConfirmed });
+            if (action === "recheck") {
+                // 第一次读到 manual 不算数：切聊天 / 刚加载完的那一瞬间，
+                // 元数据可能还没落位，state() 会短暂返回出厂默认（mode=manual）。
+                // 只凭这一次就收工，日志会写成 manual-mode、真实模式可能是草稿或自动，
+                // 该跑的那一拍也白丢。隔一拍复读，两次都 manual 才认。
+                manualConfirmed = true;
+                checkTimer = setTimeout(tick, nextStep());
+                return;
+            }
+            manualConfirmed = false;
+            if (action === "manual") {
+                // 半自动下 schedule() 走到 attempt 也会被同一道 mode 闸门挡回来，
+                // 排一次只是空转、还会把日志冒充成「已排上定时器」。
+                // 这里直接把真实结论写出来：按半自动模式处理，本轮不自动跑。
+                console.log("【Memoir】check end result=manual-mode");
                 return;
             }
             automation.run();
@@ -339,6 +357,8 @@ function registerEventHandlers() {
 
         // 只在真正开一个新窗口时记一行：每次事件都记会把缓冲刷满
         console.log(`【Memoir】check start structural=${structural}`);
+        // 新窗口重新开始，上一次窗口里的「存疑读数」不能带进来
+        manualConfirmed = false;
         checkTimer = setTimeout(tick, 100);
     };
 

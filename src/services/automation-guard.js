@@ -72,6 +72,27 @@ export function shouldResetLock(config, chatKey = "") {
 }
 
 /**
+ * 一次楼层检查该怎么收尾。
+ *
+ * manual 为什么不能一次读数就认：切聊天、刚加载完的那一瞬间，聊天的元数据
+ * 可能还没落位，`state()` 会短暂返回出厂默认（mode=manual）。那时如果直接
+ * 按半自动收工，会出现两件事——日志写成 manual-mode（真实模式可能是草稿或自动，
+ * 排查时被带偏），而这一次本该开跑的机会也白白丢掉。
+ *
+ * 所以第一次读到 manual 只算「存疑」，隔一拍复读一次，两次都 manual 才认。
+ * 半自动本来就不该自动跑，多等这半秒不改变任何行为；而瞬时误读的那一次，
+ * 复读会拿到真实配置，该跑就跑，等于顺手把丢掉的这一拍捡回来。
+ *
+ * @param {object} config 自动化配置
+ * @param {{manualConfirmed?: boolean}} [options] 是否已经复读过一次
+ * @returns {"run" | "recheck" | "manual"}
+ */
+export function decideCheckAction(config, { manualConfirmed = false } = {}) {
+    if (config?.mode !== "manual") return "run";
+    return manualConfirmed ? "manual" : "recheck";
+}
+
+/**
  * 这一批任务是不是已经做完（或已作废），没有「待对账的中间动作」了。
  *
  * 真值 = 可以开始新一批、记录可以被清掉、别的标签页也不算在跑。

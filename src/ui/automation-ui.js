@@ -136,6 +136,25 @@ function renderNextLine(config, messages, ranges, outOfRangeWaitedMs = 0, chatKe
             }
         }
 
+        // 有一份生成结果正等人确认：区间再怎么「可以开始」也不会动，
+        // 执行侧第一道闸就停在 pending 上。以前这里印「可以开始 · 有一份待确认的草稿」，
+        // 两句话互相打架；现在只说在等谁，并把它自己的区间亮出来。
+        if (isAwaitingReview(config, chatKey)) {
+            const draftRange = config.pending?.range;
+            const startFloor = Number(draftRange?.startFloor);
+            const endFloor = Number(draftRange?.endFloor);
+            const pendingRange =
+                Number.isFinite(startFloor) && Number.isFinite(endFloor)
+                    ? `<span class="cc-dash-range">${startFloor}–${endFloor}</span>`
+                    : "";
+            const pendingLabel = manual
+                ? t("automation.nextManual")
+                : t("automation.nextLabel");
+            nextLineChatKey = chatKey;
+            el.innerHTML = `${pendingLabel} ${pendingRange} <span class="cc-dash-note is-warn">${t("automation.nextPending")}</span>`;
+            return;
+        }
+
         const size = manual
             ? Number(settings.defaultRangeSize) || 20
             : Number(config.batchSize);
@@ -193,7 +212,13 @@ function renderNextLine(config, messages, ranges, outOfRangeWaitedMs = 0, chatKe
                 // 判据说"可以开始"，但实际执行可能正卡在某道门上（酒馆还在存盘、
                 // 上一批没跑完、有草稿等）。把原因挂在同一行，手机上也能看见。
                 // 胶囊只包"可以开始"，拦截原因跟在后面当普通提示，别一起变重。
-                const note = blockNote(runtime?.lastSkip);
+                // 唯独 pending 不在这里报：真有本聊天的待审草稿时，上面那一支已经
+                // 提前返回、把草稿区间都亮出来了。能走到这一行还挂着 pending，只会是
+                // 刚被丢弃 / 采用掉的旧痕迹（凭证早已清空），此时再说「有一份待确认
+                // 的草稿」就是假话——这正是「已暂停 + 可以开始 · 有一份待确认的草稿」
+                // 那种自相矛盾的来源。
+                const skip = runtime?.lastSkip;
+                const note = skip?.code === "pending" ? "" : blockNote(skip);
                 const why = note
                     ? ` <span class="cc-dash-note is-warn">· ${note}</span>`
                     : "";

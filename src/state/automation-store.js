@@ -26,9 +26,14 @@ function isBranchChat() {
 
 export function ensureAutomation(store, chatKey) {
     const previous = store.automation;
+    // chatKey 为空 = 归属未知（没选聊天、聊天还在加载、切聊天的半路上）。
+    // 这时绝不能判成「不属于这份存档」：那会把手里这份真实的 mode / pending /
+    // journal 整份改写出厂默认，调用方紧接着一存盘，待审草稿就凭空没了。
+    // 空 key 一律当作「本聊天的，别动」，等真 key 到了再补归属。
+    const key = String(chatKey ?? "");
     const ownsIt =
         previous &&
-        (!previous.ownerChatKey || previous.ownerChatKey === chatKey);
+        (!previous.ownerChatKey || !key || previous.ownerChatKey === key);
     if (previous && !ownsIt && isBranchChat()) {
         // 分支聊天：酒馆会把原聊天整套元数据（含自动化设置）复制过来，
         // 但 ownerChatKey 还是原聊天的 → 以前这里会整份重置成半自动，
@@ -38,7 +43,7 @@ export function ensureAutomation(store, chatKey) {
             ...AUTOMATION_DEFAULTS,
             ...previous,
             schemaVersion: 1,
-            ownerChatKey: chatKey,
+            ownerChatKey: key,
             pending: null,
             journal: null,
             reason: previous.paused === true ? String(previous.reason || "") : "",
@@ -47,10 +52,10 @@ export function ensureAutomation(store, chatKey) {
     } else if (previous && ownsIt) {
         // 老版本自己写的 automation 往往没有 ownerChatKey：认作本聊天的，
         // 补个归属就行，绝不能当成"别人的存档"整份重置掉。
-        if (!previous.ownerChatKey) previous.ownerChatKey = chatKey;
+        if (!previous.ownerChatKey && key) previous.ownerChatKey = key;
         if (previous.schemaVersion === undefined) previous.schemaVersion = 1;
     } else {
-        store.automation = { ...AUTOMATION_DEFAULTS, schemaVersion: 1, ownerChatKey: chatKey,
+        store.automation = { ...AUTOMATION_DEFAULTS, schemaVersion: 1, ownerChatKey: key,
             pending: null, journal: null, reason: "", status: "idle" };
     }
     const state = store.automation;
@@ -64,11 +69,11 @@ export function ensureAutomation(store, chatKey) {
             state.schemaVersion = 1;
         } else {
             return { ...AUTOMATION_DEFAULTS, paused: true,
-                reason: "unsupported-state", status: "paused", ownerChatKey: chatKey };
+                reason: "unsupported-state", status: "paused", ownerChatKey: key };
         }
     }
     if (state.schemaVersion !== 1) return { ...AUTOMATION_DEFAULTS, paused: true,
-        reason: "unsupported-state", status: "paused", ownerChatKey: chatKey };
+        reason: "unsupported-state", status: "paused", ownerChatKey: key };
     state.mode = ["manual", "draft", "auto-approve"].includes(state.mode) ? state.mode : "manual";
     state.batchSize = positiveInteger(state.batchSize, 20);
     state.keepRecent = positiveInteger(state.keepRecent, 10);
