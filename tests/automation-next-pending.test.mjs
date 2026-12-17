@@ -14,7 +14,9 @@ const en = JSON.parse(await read("i18n/en-us.json"));
 test("待审时 next 行只说在等确认，不再说可以开始", () => {
     const at = ui.indexOf("function renderNextLine(");
     assert.ok(at > 0, "找不到 renderNextLine");
-    const body = ui.slice(at, at + 4500);
+    // 截到下一个函数声明为止：写死字符数会在函数变长时悄悄截断（2.15.27 就踩过）
+    const end = ui.indexOf("\nfunction ", at + 10);
+    const body = ui.slice(at, end > 0 ? end : at + 9000);
     const pendingAt = body.indexOf("isAwaitingReview(config, chatKey)");
     const readyAt = body.indexOf('t("automation.nextReady")');
     assert.ok(pendingAt > 0, "renderNextLine 里要按凭证判断待审");
@@ -40,9 +42,10 @@ test("丢弃 / 采用之后，「可以开始」后面不再挂假的待审原�
     // lastSkip 是上一次 execute() 的残留。丢弃重来或确认采用之后凭证已经清空，
     // 这一分钟里若还把它当成拦截原因，面板就会又写出「可以开始 · 有一份待确认的草稿」。
     const at = ui.indexOf("function renderNextLine(");
-    const body = ui.slice(at, at + 4500);
+    const end = ui.indexOf("\nfunction ", at + 10);
+    const body = ui.slice(at, end > 0 ? end : at + 9000);
     const caseAt = body.indexOf('case "ready"');
-    const suppressAt = body.indexOf('skip?.code === "pending" ? ""');
+    const suppressAt = body.indexOf('skip?.code === "pending"');
     const printAt = body.indexOf('t("automation.nextReady")');
     assert.ok(caseAt > 0 && suppressAt > caseAt, "挡掉的原因要在 ready 分支里算");
     assert.ok(printAt > suppressAt, "先算出干净的 note，再拼这一行");

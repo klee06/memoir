@@ -209,6 +209,15 @@ function renderNextLine(config, messages, ranges, outOfRangeWaitedMs = 0, chatKe
         }
         switch (predicted.state) {
             case "ready": {
+                // 真的在跑的时候，「可以开始」和「本轮没跑」都是假话：
+                // 那一批正在生成，窗口到期只是「在等自己」。
+                // 这条必须排在 skip 备注之前，否则上一轮的 window-timeout
+                // 会一直挂在「生成中」旁边，读起来像这次没跑。
+                if (runtime?.busy) {
+                    nextLineChatKey = chatKey;
+                    el.innerHTML = `${label} ${range} <span class="cc-dash-note">${t("automation.nextRunning")}</span>`;
+                    return;
+                }
                 // 判据说"可以开始"，但实际执行可能正卡在某道门上（酒馆还在存盘、
                 // 上一批没跑完、有草稿等）。把原因挂在同一行，手机上也能看见。
                 // 胶囊只包"可以开始"，拦截原因跟在后面当普通提示，别一起变重。
@@ -217,8 +226,15 @@ function renderNextLine(config, messages, ranges, outOfRangeWaitedMs = 0, chatKe
                 // 刚被丢弃 / 采用掉的旧痕迹（凭证早已清空），此时再说「有一份待确认
                 // 的草稿」就是假话——这正是「已暂停 + 可以开始 · 有一份待确认的草稿」
                 // 那种自相矛盾的来源。
+                // 上一次真的失败了（不是 skip 类痕迹）：自动模式此刻在等下一句，
+                // 只写「可以开始」会让人以为它随时会动。给出唯一的手动出口。
+                const retryable = !config.paused && retryableFailure(config);
                 const skip = runtime?.lastSkip;
-                const note = skip?.code === "pending" ? "" : blockNote(skip);
+                const note = retryable
+                    ? t("automation.nextRetry")
+                    : skip?.code === "pending"
+                      ? ""
+                      : blockNote(skip);
                 const why = note
                     ? ` <span class="cc-dash-note is-warn">· ${note}</span>`
                     : "";
@@ -401,6 +417,9 @@ export function mountAutomationUi(service) {
         // 原话留着——它仍是「上次为什么失败」的唯一线索。
         const lastError = runtime.state().lastError;
         if (lastError && typeof lastError === "object") delete lastError.count;
+        // 没暂停时点它，语义是「上次失败了，现在再试一次」：那条失败痕迹要一起收掉，
+        // 否则这一下重试完，面板还挂着同一句「上次没生成成功」和红字，像点了没反应。
+        if (!runtime.state().paused) runtime.state().lastError = null;
         await runtime.manual(async target => {
             Object.assign(runtime.state(), { paused: false, reason: "", status: "waiting" });
             await runtime.actions.saveState(target);
@@ -464,6 +483,11 @@ function updateOptions() {
     const mode = byId("mode")?.value;
     if (byId("options")) byId("options").hidden = mode === "manual";
     if (byId("hide-row")) byId("hide-row").hidden = mode !== "auto-approve";
+}
+
+/** 已经停下来的「真失败」（不是 skip 类痕迹）：可以靠「恢复并检查一批」立刻重试 */
+function retryableFailure(config) {
+    return Boolean(config?.lastError) && config.lastError.level !== "skip";
 }
 
 /**
@@ -721,7 +745,9 @@ export function refreshAutomationUi(force = false) {
         !target ||
         runtime.busy ||
         config.mode === "manual" ||
-        !config.paused ||
+        // 没暂停也能点：上一次是真失败、现在正在等下一句的时候，
+        // 这是唯一的手动出口。除此之外仍然要求 paused。
+        (!config.paused && !retryableFailure(config)) ||
         // 有待审凭证时，恢复按钮不该把这份草稿晾着开新一批；
         // 凭证是别的聊天留下的就不算（那种情况由执行侧清掉）。
         isAwaitingReview(config, target?.key) ||

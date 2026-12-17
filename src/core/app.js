@@ -299,8 +299,12 @@ function registerEventHandlers() {
                 // 只在原来的出口是「忙」或空的时候覆盖，别抹掉更有信息量的码。
                 const previous = automation.lastSkip?.code;
                 if (
-                    !previous ||
-                    ["host-busy", "running", "manual-busy"].includes(previous)
+                    // 自己这一批正在跑的时候不记这条：窗口到期是「在等自己」，
+                    // 生成本来就要跑一两分钟。写下来会让面板在「生成中」旁边
+                    // 同时说「本轮没跑」，两边打架，还骗人。
+                    !automation.busy &&
+                    (!previous ||
+                        ["host-busy", "running", "manual-busy"].includes(previous))
                 ) {
                     automation.noteSkip?.("window-timeout");
                 }
