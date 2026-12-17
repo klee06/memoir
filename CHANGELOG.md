@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.15.26] - 2026-12-18
+
+> 2.15.25 接通真 API 做端到端验收时抓到的一条：撤销之后，那份「采纳后自动接着生成」
+> 的草稿还留在手上，区间和真正的缺口错位。
+
+### Fixed
+
+- **撤销会一并作废「采纳后自动接着生成」的那份草稿。** 采纳 0–1 之后自动化会立刻按下一批（2–3）生成一份新的待审草稿；此时点「撤销最近自动采用」，总结回退到采纳前，但那份 2–3 的草稿还挂着——面板于是写「下一批 2–3 等你确认这份草稿」，而真正的缺口已经退回 0–1；它本身也是拿刚被撤掉的那批总结当上下文写出来的。现在 `undo()` 在还原总结的同时清掉 `pending`，下一批重新对齐（`undo` 之后重跑一遍就能拿到 0–1 的草稿）。
+
+### Notes
+
+- 只加了一行副作用（`config.pending = null`）与一例单测，不动调度、不动 `pending` 的其它语义。
+- 新增 1 例（`automation-undo` 3→4），全量 45 文件 360 例通过；i18n 引用 447 键、zh/en 缺失 0；布局 30/30、3/3、99/99。
+- 本版首次跑通真实生成链路（本地 OpenAI 兼容 mock 端点经酒馆 `/api/backends/chat-completions/generate` 转发）：生成 → 待审 → 确认采用 → 撤销 → 丢弃重来 全部真机通过；`pending` 清理这条也在真机上复现并验证。
+- 仍未验的一条：真正连外部模型时的「长回复超过 8 秒」兜底唤醒（本机外部中转站在 `completions` 上持续挂起，只有单测覆盖）。
+
 ## [2.15.25] - 2026-12-18
 
 > 2.15.24 真机验收时抓到的两处「自己跟自己打架」：切聊天那一拍按半自动收了工、

@@ -24,6 +24,17 @@ test("undo refuses to overwrite subsequent edits", async () => {
     await assert.rejects(f.actions.undo({ key: "a" }), { code: "summary-changed" });
     assert.ok(f.store.cumulativeSummary.endsWith("human edit"));
 });
+test("undo drops the draft that was generated after the adoption", async () => {
+    const f = await fixture();
+    const journal = await f.actions.commit({ key: "a" }, f.draft, summarySnapshot(f.store));
+    await f.actions.finish({ key: "a" }, journal);
+    // 采纳之后立刻自动生成的那份（楼 2-3）——它的上下文里含刚被撤掉的那批总结
+    f.state.pending = { ...f.draft, range: { startMes: 2, endMes: 3 } };
+    await f.actions.undo({ key: "a" });
+    assert.equal(f.state.pending, null);
+    assert.equal(f.store.cumulativeSummary, "");
+    assert.equal(f.state.journal.phase, "undone");
+});
 test("manually approving automatic draft does not hide, even if option enabled", async () => {
     const f = await fixture(); f.state.hideAfterApprove = true; f.state.pending = f.draft;
     await f.actions.acceptPending({ key: "a" });

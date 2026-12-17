@@ -772,6 +772,10 @@ export function createAutomationActions({
         // 中间的崩溃窗口由 recover 的还原分支兜住，结果一致。
         journal.phase = "originals-restored";
         Object.assign(getStore(), structuredClone(journal.before));
+        // 撤销之后，紧接着自动生成的那份草稿是拿"已被撤掉的那批总结"当上下文写出来的：
+        // 留着它，面板会说「下一批 2–3 等你确认」，可真正的缺口已经退回 0–1，
+        // 采纳它更会让这段正文建立在一份不存在的总结上。一并作废，让下一批重新对齐。
+        config.pending = null;
         config.reason = "";
         await syncInjection();
         await saveTerminalPhase(
