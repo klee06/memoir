@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.15.21] - 2026-12-18
+
+> 2.15.20 把触发链补齐了；这一版做体检：修两个会把用户意图悄悄抹掉的真 bug，把「忙的时候每 500ms 敲一次」改成判断型等待。
+
+### Fixed
+
+- **用户点的「暂停」不再被下一句话偷偷解掉。** 事件层清灰块与开机 1 秒块都是无条件 `paused = false; reason = ""`，只排除了手动模式，没排除 `reason === "user-paused"`；而执行侧本来就带这条守卫，两处不一致。结果是全自动下点暂停，发一句话就静默恢复自动总结并写盘。现在两处都只认「恢复」按钮。
+- **待审草稿的 `pending` 不再被下一次事件吞掉。** 清灰块原来直接 `config.pending = null`，于是执行侧那道 `skip("pending")` 成了永不可达的死代码，草稿模式下「已生成、等确认」的凭证会在用户点确认之前消失。现在草稿模式的 `awaiting-review` 视为正常中间态、保留凭证，异聊残留的 `pending` 仍会被清掉。
+
+### Changed
+
+- **忙的时候不再固定 500ms 空转。** `schedule()` 的三级等待改成判断型：自己这一批还没落地就挂在 `active` 的 then 上；酒馆自己在生成就等 `GENERATION_ENDED / GENERATION_STOPPED / MESSAGE_RECEIVED` 事件（30 秒兜底、最多 6 轮）；只有宿主给不了事件时才用两次短退避 + 一次 8 秒兜底。原来是 500ms × 20 + 30s × 2。
+- **检查窗口内的忙等改指数退避。** `0.5 → 1 → 2 → 4 → 8` 秒，20 秒窗口里最多 5 次判定，原先最多 40 次。
+- **显隐兜底降频。** 1 秒改 2 秒，且页面在后台、或没有打开聊天时直接跳过——手机切出去以后不再每秒给几千楼算一遍滚动哈希。
+
+### Notes
+
+- 适配器新增 `whenIdle(callback)`（`eventSource` + `idleEvents` 注入），返回撤销函数；`schedule()` 的等待监听在换聊天、取消、用户暂停时都会撤掉。
+- `scheduleFastLimit` 默认 20 → 2、`scheduleSlowMs` 30000 → 8000、`scheduleSlowLimit` 2 → 1；这三个只在宿主不支持事件时才生效。
+- 新增 8 个用例（`tests/automation-idle-event.test.mjs`）：事件唤醒/撤销/无事件源回落、忙时等事件、换聊天撤监听、待审 pending 保留、异聊 pending 清理、`active` 挂载。全量 43 文件 328 例通过。
+
 ## [2.15.20] - 2026-12-18
 
 > 2.15.19 只把「该总结却没动」这件事记了下来；这一版动触发链本身。

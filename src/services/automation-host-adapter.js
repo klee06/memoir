@@ -3,6 +3,9 @@ import { EXTENSION_ID, READ_TIMEOUT_MS } from "../constants.js";
 // 保存后回读校验的最长等待与轮询间隔（毫秒）
 const READBACK_TIMEOUT_MS = 1500;
 const READBACK_INTERVAL_MS = 120;
+// 「等酒馆忙完」最长等多久。事件没来（旧版 / 异常中断）就自己醒一次，
+// 免得一次等待把自动续杯永久挂住。
+const IDLE_WAIT_GUARD_MS = 30000;
 
 // 读整份聊天文件的上限由 constants.js 统一定义，分支记忆也用同一个数。
 
@@ -86,6 +89,9 @@ export function createAutomationHost({
     hideRange,
     locks = globalThis.navigator?.locks,
     fetcher = globalThis.fetch,
+    // 「酒馆这一轮忙完了」的信号源：优先用事件，别靠每 500ms 敲一次。
+    eventSource = null,
+    idleEvents = [],
 } = {}) {
     const identity = () => getChatIdentity(getContext());
     // 本页最后一次"确认过盘上就是内存"的聊天；key 一变就自动失效。
@@ -224,6 +230,62 @@ export function createAutomationHost({
         },
         context: getContext,
         busy: () => typeof isGenerating !== "function" || isGenerating(),
+        /**
+         * 等酒馆这一轮忙完，事件驱动，不轮询。
+         *
+         * 生成一结束酒馆会发 GENERATION_ENDED / GENERATION_STOPPED，随后补一条
+         * MESSAGE_RECEIVED；这三个任意一个到，就说明「再判一次」的时机到了。
+         * 以前这里靠 500ms × 20 的空转去碰，手机后台会被一直叫醒。
+         * 万一事件没来（老版本、异常中断），30 秒兜底醒一次，不无限等。
+         *
+         * @param {() => void} callback 可以再判一次时调用
+         * @returns {null | (() => void)} 取消函数；null 表示这个宿主不支持事件等待
+         */
+        whenIdle(callback) {
+            if (
+                !eventSource?.on ||
+                !eventSource?.removeListener ||
+                !idleEvents?.length
+            ) {
+                return null;
+            }
+            let done = false;
+            let guard = null;
+            const wired = [];
+            const finish = () => {
+                if (done) return;
+                done = true;
+                if (guard) clearTimeout(guard);
+                for (const [type, handler] of wired) {
+                    try {
+                        eventSource.removeListener(type, handler);
+                    } catch {
+                        // 事件源被替换时移除失败不影响这一次判定
+                    }
+                }
+                callback();
+            };
+            for (const type of idleEvents) {
+                if (!type) continue;
+                const handler = () => finish();
+                eventSource.on(type, handler);
+                wired.push([type, handler]);
+            }
+            guard = setTimeout(finish, IDLE_WAIT_GUARD_MS);
+            if (typeof guard?.unref === "function") guard.unref();
+            return () => {
+                if (done) return;
+                done = true;
+                if (guard) clearTimeout(guard);
+                for (const [type, handler] of wired) {
+                    try {
+                        eventSource.removeListener(type, handler);
+                    } catch {
+                        // 同上
+                    }
+                }
+            };
+        },
         saving: () => isSaving(),
         capable: () =>
             Boolean(

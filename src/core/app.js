@@ -48,6 +48,23 @@ let chatVisibilityMonitor = null;
 let lastChatVisibilitySignature = "";
 let automation = null;
 
+/**
+ * 待确认草稿是不是「别的聊天」留下的。
+ *
+ * 草稿模式（自动生成、等人确认）下 config.pending 就是那份草稿的凭证，
+ * 以前任何一次消息事件都会无条件把它抹掉，用户还没点确认，凭证先没了；
+ * 现在只在它明确属于另一份聊天时才清。
+ */
+function pendingIsForeign(pending) {
+    if (!pending?.chatKey) return false;
+    try {
+        const key = automation?.host?.identity?.()?.key;
+        return Boolean(key) && pending.chatKey !== key;
+    } catch {
+        return false;
+    }
+}
+
 export async function initializeApp() {
     if (initialized) {
         return;
@@ -64,6 +81,13 @@ export async function initializeApp() {
         isGenerating: hostCore.isGenerating,
         isSaving: () => hostCore.isChatSaving === true,
         hideRange: hostChats.hideChatMessageRange,
+        // 「忙完了再判一次」走事件，不走定时器空转
+        eventSource,
+        idleEvents: [
+            event_types.GENERATION_ENDED,
+            event_types.GENERATION_STOPPED,
+            event_types.MESSAGE_RECEIVED,
+        ],
     });
 
     const actions = createAutomationActions({
@@ -114,7 +138,9 @@ export async function initializeApp() {
     // 🚨 进窗口强行解封（延迟 1 秒，等底层数据全部加载稳定后执行）
             setTimeout(() => {
                 const config = automation.state();
-                if (config.mode !== "manual") {
+                // 用户自己按的「暂停」不在这里解封：一刷新页面就偷偷恢复自动总结，
+                // 等于那次暂停没发生过。只有「恢复」按钮能解。
+                if (config.mode !== "manual" && config.reason !== "user-paused") {
                     // 🐼 核心大招：检查是否有记忆
                     const store = ensureChatStore();
                     // 如果当前有记忆，或者它是刚刚迁移过来的，直接开跑！
@@ -122,7 +148,7 @@ export async function initializeApp() {
                         config.paused = false;
                         config.reason = "";
                         config.status = "idle";
-                        if (config.pending) config.pending = null;
+                        if (pendingIsForeign(config.pending)) config.pending = null;
                         // 强行抹掉未完成的脏事务，解决 500
                         if (
                             config.journal &&
@@ -183,7 +209,10 @@ function registerEventHandlers() {
     // 三次全部落空，于是到了该总结的楼层不动，非得等下一条消息才跑。
     // 现在换成有上限的等待窗口：窗口内只要酒馆空闲就来一脚。
     const CHECK_WINDOW_MS = 20000;
-    const CHECK_STEP_MS = 500;
+    // 忙的时候不再每 500ms 敲一次：按 0.5 → 1 → 2 → 4 → 8 秒退避，
+    // 20 秒窗口里最多 5 次判定。忙完通常有事件（GENERATION_ENDED / 收到消息）
+    // 会把窗口重开一次，所以退避不会拖慢正常链路。
+    const CHECK_BACKOFF_MS = [500, 1000, 2000, 4000, 8000];
     let checkTimer = null;
     let checkDeadline = 0;
     // 总楼层上次记下来的值。只记变化，不逐次刷屏——
@@ -215,11 +244,17 @@ function registerEventHandlers() {
         }
         // 清灰只在没有任务在跑的时候做。committing / hiding 阶段抹 journal，
         // 会让另一页收尾时对不上账，那一段交给卡死检测和恢复入口。
-        if (config.mode !== "manual" && !automation.busy) {
+        if (
+            config.mode !== "manual" &&
+            // 用户点的暂停只认「恢复」按钮。execute() 里本来就有这条守卫，
+            // 这里漏了，结果发一句话就把暂停偷偷解掉、继续自动总结写盘。
+            config.reason !== "user-paused" &&
+            !automation.busy
+        ) {
             config.paused = false;
             config.reason = "";
             config.status = "idle";
-            if (config.pending) config.pending = null;
+            if (pendingIsForeign(config.pending)) config.pending = null;
             if (
                 config.journal &&
                 !["completed", "undone", "invalidated"].includes(
@@ -246,6 +281,11 @@ function registerEventHandlers() {
             return; // 已经在窗口里，共用同一个定时器，不叠加
         }
 
+        // 窗口内每判定一次失败就往后多等一会儿：0.5 → 1 → 2 → 4 → 8 秒
+        let backoffStep = 0;
+        const nextStep = () =>
+            CHECK_BACKOFF_MS[Math.min(backoffStep++, CHECK_BACKOFF_MS.length - 1)];
+
         const tick = () => {
             checkTimer = null;
             if (Date.now() > checkDeadline) {
@@ -270,7 +310,7 @@ function registerEventHandlers() {
                 return;
             }
             if (automation.host.busy() || automation.busy) {
-                checkTimer = setTimeout(tick, CHECK_STEP_MS);
+                checkTimer = setTimeout(tick, nextStep());
                 return;
             }
             const latest = automation.state();
@@ -281,7 +321,7 @@ function registerEventHandlers() {
             }
             // run() 的首行是同步判定：因为酒馆还在存盘被拦下时，继续等
             if (automation.lastSkip?.code === "host-busy") {
-                checkTimer = setTimeout(tick, CHECK_STEP_MS);
+                checkTimer = setTimeout(tick, nextStep());
             } else {
                 console.log(
                     `【Memoir】check end result=${
@@ -394,8 +434,16 @@ function getChatVisibilitySignature() {
 
 function registerChatVisibilityMonitor() {
     lastChatVisibilitySignature = getChatVisibilitySignature();
-    // 200ms → 1000ms：主路径已由 MutationObserver 覆盖，这里只做兜底
+    // 主路径已由 MutationObserver 覆盖，这里只做兜底：
+    // 2 秒一次，且页面在后台 / 没有打开聊天时直接跳过——
+    // 手机切出去以后不该还每秒算一遍几千楼的滚动哈希。
     chatVisibilityMonitor ??= setInterval(() => {
+        if (typeof document !== "undefined" && document.hidden) {
+            return;
+        }
+        if (getChatMessages().length === 0) {
+            return;
+        }
         const currentSignature = getChatVisibilitySignature();
         if (currentSignature === lastChatVisibilitySignature) {
             return;
@@ -403,7 +451,7 @@ function registerChatVisibilityMonitor() {
 
         lastChatVisibilitySignature = currentSignature;
         scheduleHiddenStateRefresh();
-    }, 1000);
+    }, 2000);
 }
 
 async function handleOpenAiPresetChanged() {

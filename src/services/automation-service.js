@@ -29,6 +29,10 @@ import { notify } from "../utils.js";
 // 以前是 240 秒——那是「首试 + 重试」时代的余量，现在那个重试已经没了。
 const GENERATION_TIMEOUT_MS = 150_000;
 
+// 一次调度最多等几轮「酒馆忙完」事件。每轮最多 30 秒（适配器兜底），
+// 封顶是为了「酒馆一直忙」这种异常不会变成永久后台唤醒。
+const IDLE_WAIT_MAX = 6;
+
 /**
  * 这一次 execute() 为什么没跑成。
  * 以前所有拦截都是静默 return，界面上只剩一个「可以开始」却不动，
@@ -882,9 +886,12 @@ export function createAutomationService({
     generationRetryDelayMs = 20000,
     scheduleStartDelayMs = 500,
     scheduleFastStepMs = 500,
-    scheduleFastLimit = 20,
-    scheduleSlowMs = 30000,
-    scheduleSlowLimit = 2,
+    // 兜底退避：只在宿主既不支持「等忙完」事件、又没有活跃任务可等时才会用到。
+    // 原来是 500ms × 20 + 30s × 2，忙的时候等于一直空转；真忙的常见时长
+    // （大档案写盘 + 注入同步）也就在几秒内，两次短退避 + 一次长退避足够盖上。
+    scheduleFastLimit = 2,
+    scheduleSlowMs = 8000,
+    scheduleSlowLimit = 1,
     // 锁内等酒馆存盘的上限。默认 1.2 秒——2.15.19 之前是 5 秒且在锁里干等，
     // 等不到就整轮放弃。现在等不到就退锁、交给下面那条补跑。
     // 提成参数只为让测试传几十毫秒，不必真等 1.2 秒。
@@ -897,6 +904,19 @@ export function createAutomationService({
 }) {
     let epoch = 0;
     let timer = null;
+    // 「等酒馆忙完」这次等待的撤销函数。换聊天 / 取消时要撤，
+    // 否则旧监听会在新聊天上把 attempt 叫醒。
+    let idleWaiter = null;
+    const cancelIdleWait = () => {
+        if (!idleWaiter) return;
+        const cancel = idleWaiter;
+        idleWaiter = null;
+        try {
+            cancel();
+        } catch {
+            // 监听已经被事件自己撤掉时再撤一次会报错，忽略
+        }
+    };
     // 等存盘超时后的补跑闹钟。和 schedule 的 timer、读盘 retryTimer 各自独立，
     // 但都只通过 run() 进入执行，run() 的 active 去重保证不会双跑。
     let saveRetryTimer = null;
@@ -1083,6 +1103,9 @@ export function createAutomationService({
         epoch++;
         clearTimeout(timer);
         timer = null;
+        // 「等酒馆忙完」的监听也属于这一次执行：换聊天 / 用户暂停 / 手动操作
+        // 都要撤，否则旧监听会把 attempt 叫醒在新聊天上
+        cancelIdleWait();
         // 等存盘的补跑也属于「这一次执行」：换聊天 / 手动操作 / 用户暂停都要作废，
         // 否则会在新聊天上补跑一次上一份存档的批次
         clearTimeout(saveRetryTimer);
@@ -1112,12 +1135,20 @@ export function createAutomationService({
         if (host.busy()) return skip("host-busy");
         if (isEditing()) return skip("editing");
         const config = state();
+        // 草稿模式下「已经生成完、正等人确认」不是封锁状态，是正常中间态：
+        // 这一段要留着 pending，否则下面那道 skip("pending") 永远走不到，
+        // 用户还没点确认，待审草稿的归属凭证就先被抹掉了。
+        const awaitingReview =
+            config.mode === "draft" &&
+            config.status === "awaiting-review" &&
+            Boolean(config.pending);
         // 🚨 小熊猫：只要不是手动模式，且不是你自己点的暂停，强行解除一切封锁！
         // 但 committing / hiding 是有写入正在进行的阶段，这一段不能抹：
         // 抹掉 journal 之后另一页收尾时对不上账，这一批就再也撤不回去。
         if (
             config.mode !== "manual" &&
             config.reason !== "user-paused" &&
+            !awaitingReview &&
             !["committing", "hiding"].includes(config.status)
         ) {
             config.paused = false;
@@ -1660,12 +1691,18 @@ export function createAutomationService({
 
             // 先清除以前排队的定时器，防止重复触发
             clearTimeout(timer);
+            // 上一轮挂的「等忙完」监听也要一起撤，否则换聊天后旧回调会醒在新聊天上
+            cancelIdleWait();
             const scheduledEpoch = epoch;
             let fastDeferred = 0;
             let slowDeferred = 0;
+            // 一次调度最多等几轮事件。每轮最多 30 秒（适配器里的兜底），
+            // 封顶是为了「酒馆一直忙」这种异常不会变成永久后台唤醒。
+            let idleWaits = 0;
 
             const attempt = () => {
                 timer = null;
+                cancelIdleWait();
                 if (scheduledEpoch !== epoch) return;
 
                 const config = state();
@@ -1682,21 +1719,44 @@ export function createAutomationService({
                     config.pending ||
                     hasDraft()
                 ) {
-                    // 500ms × 20 = 10 秒，足够盖住大聊天的写盘和注入同步
+                    // 1）自己这一批还没落地：直接挂在它后面，落地立刻重判，零定时器
+                    if (active) {
+                        Promise.resolve(active)
+                            .then(attempt)
+                            .catch((error) =>
+                                console.warn("【Memoir】续跑判定异常", error),
+                            );
+                        return;
+                    }
+                    // 2）酒馆自己在生成：等它这一轮结束的事件，零定时器。
+                    //    只在「酒馆忙」时等，手动操作（融合 / 撤销 / 确认）不走这条：
+                    //    那些动作结束不发这一组事件，等事件会把续杯拖到 30 秒兜底上。
+                    if (
+                        !active &&
+                        host.busy() &&
+                        idleWaits < IDLE_WAIT_MAX &&
+                        typeof host.whenIdle === "function"
+                    ) {
+                        const cancel = host.whenIdle(attempt);
+                        if (cancel) {
+                            idleWaits += 1;
+                            idleWaiter = cancel;
+                            return;
+                        }
+                    }
+                    // 3）兜底：宿主不支持事件（或没有 active 可等）时，退避三次。
+                    //    原来是 500ms × 20 + 30s × 2，等于忙的时候一直空转；
+                    //    真忙过 10 秒的情况，两次退避加起来也够覆盖。
                     if (blocked && fastDeferred < scheduleFastLimit) {
                         fastDeferred += 1;
                         timer = setTimeout(attempt, scheduleFastStepMs);
                         return;
                     }
-                    // 10 秒还没空出来：不再直接丢掉这次信号。
-                    // 25.8MB 的档案在手机上写盘 + 注入同步可能超过 10 秒，
-                    // 丢掉之后 lastTrigger 已被占用，同一个信号不会再来，
-                    // 整条自动续杯就断在这里。改成再等 2 次 30 秒。
                     if (blocked && slowDeferred < scheduleSlowLimit) {
                         slowDeferred += 1;
                         timer = setTimeout(attempt, scheduleSlowMs);
                         console.info(
-                            `【Memoir】仍在忙，${scheduleSlowMs / 1000} 秒后再试（第 ${slowDeferred} 次）`,
+                            `【Memoir】仍在忙，${Math.round(scheduleSlowMs / 1000)} 秒后再试（第 ${slowDeferred} 次）`,
                         );
                     }
                     return;
