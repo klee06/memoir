@@ -145,7 +145,7 @@ test("酒馆还在生成时，续跑等事件而不是空转", async () => {
     const runtime = service(f, {
         scheduleStartDelayMs: 1,
         // 兜底次数压成 0：只要还在用定时器，这条用例就会失败
-        scheduleFastLimit: 0,
+        scheduleFastDelays: [],
         scheduleSlowLimit: 0,
     });
     runtime.schedule("idle-wait-" + Date.now());
@@ -173,7 +173,7 @@ test("换聊天会撤掉还在等的事件监听", async () => {
             canceled += 1;
         };
     };
-    const runtime = service(f, { scheduleStartDelayMs: 1, scheduleFastLimit: 0, scheduleSlowLimit: 0 });
+    const runtime = service(f, { scheduleStartDelayMs: 1, scheduleFastDelays: [], scheduleSlowLimit: 0 });
     runtime.schedule("idle-cancel-" + Date.now());
     await sleep(30);
     assert.equal(waits.length, 1);
@@ -214,8 +214,7 @@ test("被忙完事件叫醒后还忙：走短退避，不重新挂 30 秒等待"
     };
     const runtime = service(f, {
         scheduleStartDelayMs: 1,
-        scheduleFastStepMs: 60,
-        scheduleFastLimit: 2,
+        scheduleFastDelays: [60, 120, 240],
         scheduleSlowLimit: 0,
     });
     runtime.schedule("wake-still-busy-" + Date.now());
@@ -230,6 +229,77 @@ test("被忙完事件叫醒后还忙：走短退避，不重新挂 30 秒等待"
     runtime.cancel();
     assert.equal(waits.length, 1, "不能因为「还忙一下」又挂一轮等 30 秒兜底");
     assert.ok(f.readFreshCalls.length > 0, "短退避要自己补上一次判定");
+});
+
+test("whenIdle 的兜底按 guardMs 响，并告诉调用方这一觉是兜底醒的", async () => {
+    const source = emitter();
+    const host = hostWithEvents(source);
+    const wakes = [];
+    host.whenIdle((wake) => wakes.push(wake), { guardMs: 20 });
+    await sleep(60);
+    assert.equal(wakes.length, 1, "事件没来就按这一轮的兜底醒一次");
+    assert.equal(wakes[0]?.timedOut, true);
+    assert.equal(source.count(), 0, "兜底醒了也要把监听撤干净");
+});
+
+test("兜底自己醒了还忙：挂下一轮更长的兜底，三轮封顶", async () => {
+    const f = await fixture();
+    const guards = [];
+    const waits = [];
+    f.host.busy = () => true;
+    f.host.whenIdle = (callback, options) => {
+        guards.push(options?.guardMs);
+        waits.push(callback);
+        return () => {};
+    };
+    const runtime = service(f, {
+        scheduleStartDelayMs: 1,
+        idleGuardDelays: [10, 20, 30],
+        scheduleFastDelays: [],
+        scheduleSlowLimit: 0,
+    });
+    runtime.schedule("ladder-" + Date.now());
+    await sleep(10);
+    assert.deepEqual(guards, [10], "先挂最短的一轮");
+
+    waits[0]({ timedOut: true });
+    await sleep(10);
+    assert.deepEqual(guards, [10, 20], "兜底醒了还忙，就挂下一轮更长的");
+
+    waits[1]({ timedOut: true });
+    await sleep(10);
+    assert.deepEqual(guards, [10, 20, 30]);
+
+    waits[2]({ timedOut: true });
+    await sleep(10);
+    assert.deepEqual(guards, [10, 20, 30], "三轮封顶，不变成永久后台唤醒");
+    runtime.cancel();
+});
+
+test("待审只看凭证：status 被写成 idle 也拦得住同一区间", async () => {
+    const f = await fixture();
+    f.state.mode = "draft";
+    f.state.pending = { id: "draft-x", chatKey: "a" };
+    // 事故形态：拿到凭证之后 status 被谁写了一次（事件层清灰 / 恢复 / 取消）
+    f.state.status = "idle";
+    f.state.paused = false;
+    const runtime = service(f);
+    const before = f.readFreshCalls.length;
+    await runtime.run();
+    assert.equal(runtime.lastSkip?.code, "pending");
+    assert.equal(f.state.pending?.id, "draft-x", "凭证不能被顺手抹掉");
+    assert.equal(f.readFreshCalls.length, before, "不能再跑一批");
+});
+
+test("丢弃重来之后的暂停：下一条消息不会自己解开", async () => {
+    const f = await fixture();
+    f.state.paused = true;
+    f.state.reason = "draft-discarded";
+    const runtime = service(f);
+    await runtime.run();
+    assert.equal(runtime.lastSkip?.code, "draft-discarded");
+    assert.equal(f.state.paused, true, "文案说的是暂停，行为就得是暂停");
+    assert.equal(f.state.reason, "draft-discarded");
 });
 
 test("别的聊天留下的 pending 会被清掉，不阻塞当前聊天", async () => {
@@ -261,8 +331,7 @@ test("上一批还没落地时，续跑挂在它后面而不是定时器", async
     const runtime = service(f, {
         scheduleStartDelayMs: 1,
         // 兜底定时器故意拉长：落地之后的补判只可能来自 active 的 then
-        scheduleFastStepMs: 5000,
-        scheduleFastLimit: 1,
+        scheduleFastDelays: [5000],
         scheduleSlowLimit: 0,
     });
     const first = runtime.run();

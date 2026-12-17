@@ -4,6 +4,11 @@ import { getSettings } from "../state/settings-store.js";
 import { getPromptProfileById, STYLE_PATCHES } from "../prompts/prompt-registry.js";
 import { automaticProviderReady, predictNextRange, OUT_OF_RANGE_GRACE_MS } from "../services/automation-policy.js";
 import { getSummarizedRanges } from "../services/range-state-service.js";
+import {
+    isAwaitingReview,
+    isJournalSettled,
+    isJournalUndoable,
+} from "../services/automation-guard.js";
 import { renderCurrentDraft } from "./draft-panel.js";
 import { refreshSegmentsPanel } from "./segments-panel.js";
 import { refreshStatusPanel } from "./status-panel.js";
@@ -479,7 +484,10 @@ export function refreshAutomationUi(force = false) {
               ? config.status === "generating"
                   ? "generating"
                   : "committing"
-              : config.pending
+              : // 与执行侧同一份判据：有本聊天的凭证才是待审。
+                // 凭证是别的聊天留下的，不该在这里显示成「待人工审核」，
+                // 那会让用户以为有一份草稿在等他看。
+                isAwaitingReview(config, target?.key)
                 ? "awaiting-review"
                 : config.paused
                   ? "paused"
@@ -677,9 +685,11 @@ export function refreshAutomationUi(force = false) {
     byId("profile").textContent = [channel, model, preset.label, style]
         .filter(Boolean)
         .join(" · ");
+    // 还没结了账的日志（中途被打断、需要 recover 对一次）。
+    // saved / originals-restored 不算：活儿已经干完了，只是收尾落盘没确认，
+    // 把它们当「未解决」会把撤销按钮顶成不可用——而 undo() 明明认得它们。
     const unresolved =
-        config.journal &&
-        !["completed", "undone", "invalidated"].includes(config.journal.phase);
+        config.journal && !isJournalSettled(config.journal.phase);
     byId("pause").disabled =
         !target || config.mode === "manual" || config.paused;
     byId("resume").disabled =
@@ -687,16 +697,18 @@ export function refreshAutomationUi(force = false) {
         runtime.busy ||
         config.mode === "manual" ||
         !config.paused ||
-        !!config.pending ||
+        // 有待审凭证时，恢复按钮不该把这份草稿晾着开新一批；
+        // 凭证是别的聊天留下的就不算（那种情况由执行侧清掉）。
+        isAwaitingReview(config, target?.key) ||
         !!unresolved;
     byId("recover").hidden = !unresolved;
     syncRecoverState();
     byId("undo").disabled =
         !target ||
         runtime.busy ||
-        !["completed", "saved", "originals-restored"].includes(
-            config.journal?.phase,
-        );
+        // 与服务入口 undo() 同一份判据：两处不一致会出现「按钮亮着、点下去
+        // 说不可用」，或者反过来——按钮灰着，其实能撤。
+        !isJournalUndoable(config.journal?.phase);
     byId("save").disabled =
         !target || runtime.busy || !!unresolved || config.schemaVersion !== 1;
     for (const id of [

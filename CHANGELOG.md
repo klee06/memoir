@@ -5,6 +5,38 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.15.24] - 2026-12-18
+
+> 2.15.22 把「该不该清灰」收成一份实现，这一版收的是它的判据和它旁边那几份各自为政的名单：
+> 凭证不该看 `status`、`saved` 不该被当成脏事务、兜底不该一律 30 秒。
+
+### Fixed
+
+- **待审判据不再看 `status`。** `isAwaitingReview` 原来要求 `status === "awaiting-review"`，而 `status` 是给人看的展示字段（`generating / committing / waiting / idle` 谁都会写一次）；写一次凭证就失效，同一区间于是又生成一份。现在只看 `pending`——凭证是唯一权威，和面板显示「待人工审核」用的是同一口径。
+- **自动模式下「结果不可用」的待审同样受保护。** 全自动模式里模型返回不可用内容时会留 `pending` 等人工看一眼（`reason=result-needs-review`），原判据还卡了 `mode === "draft"`，这一条被漏掉，下一条消息就会把它连同 `paused` 一起抹掉。
+- **别的聊天留下的凭证不算这一份的待审。** 待审判据放开之后，切聊天 / 建分支的残留会让当前聊天永久停在 `skip("pending")`（清灰被挡、又没有草稿可点）。现在按 `pending.chatKey` 判归属，异聊凭证照旧在执行入口清掉。
+- **「丢弃重来」的暂停不再被下一条消息解开。** 文案承诺的是「不再自动生成同一区间」，但 `draft-discarded` 不在冻结集合里，事件层一清灰就解封、同一区间立刻重做。现在它和 `user-paused` 同级，只认「恢复」按钮。
+- **收尾落盘没确认的日志不再被清灰抹掉。** 清灰 / 执行侧 / 面板各自写了一份「终态」名单（`completed/undone/invalidated`），而 `undo()` 另外认 `saved`、`originals-restored`。崩溃残留停在 `saved` 时，面板显示可撤销，发一句话 journal 就被抹成 null，撤销入口凭空消失。现在两组合并成 `isJournalSettled` / `isJournalUndoable` 一份实现，7 处字面量全部替换；`recover()` 仍用更窄的 `isJournalTerminal`（`saved` 还要补写一次收尾）。
+- **`schedule()` 不再在同一个 `active` 上叠多份续跑回调。** 一批可能跑几分钟，期间每条楼层事件都会 `schedule()` 一次；原来是每次挂一个 `.then`，落地时同时放出 N 次判定。现在记录 `attachedTo`，同一批只挂一次，`cancel()` 时一并作废。
+- **`check end result=` 不再把「被拦下」印成 `ran`。** 真跑起来的批次报 `started`，一进来就被闸门拦下的报真实码。
+
+### Changed
+
+- **忙时短退避：500ms × 2 → 120 / 300 / 700ms。** 第一次 120ms 正好覆盖「事件比 `isGenerating` 早一点」的残余延迟，合计约 1.1 秒；原来慢半拍还少一次机会。
+- **「等酒馆忙完」的兜底逐轮加长：8s → 20s → 45s，三轮封顶（约 73 秒）。** 原来是固定 30 秒 × 6 轮，最坏 3 分钟空等；三轮分别对应「一句普通回复」「长回复 + 存盘」「大档案写盘 + 注入同步」。兜底自己醒和事件醒现在分开上报（`{ timedOut: true }`）——分不开的话，兜底一响就等于把全部等待轮次消费掉，后面两轮永远用不上。
+
+### Removed
+
+- 草稿生成后 100ms 的 `schedule("draft-resume-…")`：2.15.22 起第一步就是「有 `pending` 就退出」，走到那一行 `pending` 必然在，这次调度永远空跑。
+- 开机块里那个空的 `if`（抹除动作早就搬走了，只剩一句判断和一个空壳）。
+
+### Notes
+
+- 原计划的「事件后 120ms settle 复查」**没有做**：它要解决的问题（事件比 `isGenerating` 早、或正好撞上存盘）已经被退避首步 120ms 覆盖，而且 settle 会把本来可以立刻跑的那一次也往后推 120ms。少一个定时器。
+- 原计划的「非草稿残留 `pending` 不再堵死 `schedule()`」**没有做**：待审判据放开之后，任何 `pending` 都代表一份等人的结果，放过它才是覆盖事故。真正要修的是「异聊残留」，已在上面按 `chatKey` 处理。
+- 计划里的「`idle wait arm/expire` 限流日志」**没有加**：每条消息最多 3 行，手机上刷屏的代价大于收益；「在等」这件事已经由 skip 码、面板原因和请求日志三处覆盖。
+- 新增 10 例（guard 6→12、idle-event 9→13），全量 44 文件 352 例通过；i18n 引用 446 键、zh/en 缺失 0；布局检查 30/30、3/3、99/99。
+
 ## [2.15.23] - 2026-12-18
 
 > 2.15.22 的尾巴：待审凭证保住之后，「丢弃重来」也必须把它清掉，否则恢复按钮会被自己拦住。

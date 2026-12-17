@@ -1,6 +1,10 @@
 import { initializeI18n } from "../i18n.js";
 import { getCurrentDraft } from "../services/approval-service.js";
-import { shouldResetLock } from "../services/automation-guard.js";
+import {
+    isJournalSettled,
+    isPendingForeign,
+    shouldResetLock,
+} from "../services/automation-guard.js";
 import { createAutomationHost } from "../services/automation-host-adapter.js";
 import {
     createAutomationActions,
@@ -56,14 +60,16 @@ let automation = null;
  * 以前任何一次消息事件都会无条件把它抹掉，用户还没点确认，凭证先没了；
  * 现在只在它明确属于另一份聊天时才清。
  */
-function pendingIsForeign(pending) {
-    if (!pending?.chatKey) return false;
+function currentChatKey() {
     try {
-        const key = automation?.host?.identity?.()?.key;
-        return Boolean(key) && pending.chatKey !== key;
+        return automation?.host?.identity?.()?.key || "";
     } catch {
-        return false;
+        return "";
     }
+}
+
+function pendingIsForeign(pending) {
+    return isPendingForeign(pending, currentChatKey());
 }
 
 export async function initializeApp() {
@@ -142,7 +148,8 @@ export async function initializeApp() {
                 // 用户自己按的「暂停」不在这里解封：一刷新页面就偷偷恢复自动总结，
                 // 等于那次暂停没发生过。只有「恢复」按钮能解。
                 // 草稿待审同理：刷新页面不能把那份还没确认的草稿凭证清掉。
-                if (shouldResetLock(config)) {
+                // 带上当前聊天标识：凭证上写着别的聊天时不算这一份的待审。
+                if (shouldResetLock(config, currentChatKey())) {
                     // 🐼 核心大招：检查是否有记忆
                     const store = ensureChatStore();
                     // 如果当前有记忆，或者它是刚刚迁移过来的，直接开跑！
@@ -151,15 +158,10 @@ export async function initializeApp() {
                         config.reason = "";
                         config.status = "idle";
                         if (pendingIsForeign(config.pending)) config.pending = null;
-                        // 强行抹掉未完成的脏事务，解决 500
-                        if (
-                            config.journal &&
-                            !["completed", "undone", "invalidated"].includes(
-                                config.journal.phase,
-                            )
-                        ) {
-
-                        }
+                        // 这里原来有一块「强行抹掉未完成的脏事务」的空 if：
+                        // 抹除动作早就搬去别处了，只剩一句判断和一个空壳。
+                        // 开机不是清账的权威位置（跨标签页的账要靠 recover() 对），
+                        // 直接删掉，别再让读代码的人以为这里在做事。
                         refreshAutomationUi();
                         automation.schedule("init-force-" + Date.now());
                     } else {
@@ -248,17 +250,17 @@ function registerEventHandlers() {
         // 会让另一页收尾时对不上账，那一段交给卡死检测和恢复入口。
         // 「手动模式 / 用户点的暂停 / 草稿待审」三种状态由 shouldResetLock 统一挡掉：
         // 这三处逻辑原来在事件层、开机块、执行侧各写一份，漏一个就会把用户动作抹掉。
-        if (shouldResetLock(config) && !automation.busy) {
+        if (shouldResetLock(config, currentChatKey()) && !automation.busy) {
             config.paused = false;
             config.reason = "";
             config.status = "idle";
             if (pendingIsForeign(config.pending)) config.pending = null;
-            if (
-                config.journal &&
-                !["completed", "undone", "invalidated"].includes(
-                    config.journal.phase,
-                )
-            ) {
+            if (config.journal && !isJournalSettled(config.journal.phase)) {
+                // 只抹「中途被打断、还没做完」的那几种（committing / hiding /
+                // restoring / undoing）：它们的执行者已经没了，留着只会挡住新一批。
+                // saved / originals-restored 不抹：那是「活儿干完了、收尾那次落盘
+                // 没确认」的残留，undo() 还认得它并会先补写再撤。抹掉等于把
+                // 撤销入口凭空变灰，用户会看到按钮亮着、发一句话就没了。
                 config.journal = null;
             }
         }
@@ -312,21 +314,27 @@ function registerEventHandlers() {
                 return;
             }
             const latest = automation.state();
-            if (latest.mode !== "manual") {
-                automation.run();
-            } else {
+            if (latest.mode === "manual") {
                 automation.schedule("force-" + Date.now());
+                console.log("【Memoir】check end result=scheduled");
+                return;
             }
-            // run() 的首行是同步判定：因为酒馆还在存盘被拦下时，继续等
+            automation.run();
+            // 一进来就被闸门拦下的码是同步写好的：execute() 在第一个 await
+            // 之前就把 paused / pending / journal 这些判定走完了，这里读到的
+            // 就是这一次的真实结果。
+            // 真跑起来的批次要几十秒才落地，这一行只报「已发出」；以前不管
+            // 三七二十一都写 ran，被 pending 拦下也印成 ran，排查时极易当成
+            // 「跑了但没干活」。落地结果由请求日志和总结通知负责。
             if (automation.lastSkip?.code === "host-busy") {
                 checkTimer = setTimeout(tick, nextStep());
-            } else {
-                console.log(
-                    `【Memoir】check end result=${
-                        automation.lastSkip?.code || "ran"
-                    }`,
-                );
+                return;
             }
+            console.log(
+                `【Memoir】check end result=${
+                    automation.lastSkip?.code || "started"
+                }`,
+            );
         };
 
         // 只在真正开一个新窗口时记一行：每次事件都记会把缓冲刷满

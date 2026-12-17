@@ -17,13 +17,16 @@ function fixture(processRange) {
         processRange });
     return { service, config, store, switch: () => { key = "b"; service.chatChanged(); } };
 }
-test("concurrent triggers share one active run, never recursively drain history", async () => {
+test("concurrent triggers share one active run, and a pending credential stops the next batch", async () => {
     let calls = 0;
     const f = fixture(async ({ config }) => { calls++; config.pending = { id: "draft" }; });
     await Promise.all([f.service.run(), f.service.run()]);
-    // 非手动模式下 pending 会在下一次执行入口被强行清掉，所以第三次仍会进入 processRange
+    // 2.15.24 起待审只看凭证：留下 pending 就等于「有一份结果等人处理」，
+    // 下一次执行入口直接拦住。以前这里靠 status 判，status 没写就顺手把
+    // 凭证抹了，于是同一区间又生成一份、把还没看的那份草稿覆盖掉。
     await f.service.run();
-    assert.equal(calls, 2);
+    assert.equal(calls, 1);
+    assert.equal(f.service.lastSkip?.code, "pending");
 });
 test("cancel and chat switch invalidate in-flight work", async () => {
     let release;

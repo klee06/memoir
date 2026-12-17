@@ -620,8 +620,7 @@ test("忙超过快速窗口也不会丢掉续跑信号", async () => {
     // 快速窗口缩短成 3×5ms，慢速 20ms×2：让整件事在 300ms 内跑完
     const runtime = service(f, {
         scheduleStartDelayMs: 5,
-        scheduleFastStepMs: 5,
-        scheduleFastLimit: 3,
+        scheduleFastDelays: [5, 5, 5],
         scheduleSlowMs: 20,
         scheduleSlowLimit: 2,
     });

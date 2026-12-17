@@ -5,7 +5,14 @@ import {
     summarySnapshot,
 } from "../state/automation-store.js";
 import { notifySummaryStatus } from "../ui/reminder-ui.js";
-import { isAwaitingReview } from "./automation-guard.js";
+import {
+    isAwaitingReview,
+    isJournalSettled,
+    isJournalTerminal,
+    isJournalUndoable,
+    isPendingForeign,
+    shouldResetLock,
+} from "./automation-guard.js";
 import {
     automationError,
     sourceSignature,
@@ -30,9 +37,12 @@ import { notify } from "../utils.js";
 // 以前是 240 秒——那是「首试 + 重试」时代的余量，现在那个重试已经没了。
 const GENERATION_TIMEOUT_MS = 150_000;
 
-// 一次调度最多等几轮「酒馆忙完」事件。每轮最多 30 秒（适配器兜底），
-// 封顶是为了「酒馆一直忙」这种异常不会变成永久后台唤醒。
-const IDLE_WAIT_MAX = 6;
+// 一次调度最多等几轮「酒馆忙完」事件，每轮等多久。
+// 三轮分别对应三种规模的忙：一句普通回复（几秒）、长回复 + 存盘（十几秒）、
+// 大档案写盘 + 注入同步（几十秒）。合计约 73 秒。
+// 以前是固定 30 秒 × 6 轮 = 最坏 3 分钟，都是「酒馆其实早就闲了、只是事件没来」
+// 的空等；现在每轮都短一些，真闲下来下一轮立刻就走。
+const IDLE_GUARD_DELAYS = [8000, 20000, 45000];
 
 /**
  * 这一次 execute() 为什么没跑成。
@@ -218,7 +228,9 @@ function sameSummary(left, right) {
 function activeJournalId(config) {
     const journal = config?.journal;
     if (!journal) return "";
-    if (["completed", "undone", "invalidated"].includes(journal.phase)) return "";
+    // 做完的都不算「在跑」：saved / originals-restored 是收尾落盘没确认的残留，
+    // 活儿其实已经干完了（undo() 认它），拿它去拦别的标签页会让人白等一场。
+    if (isJournalSettled(journal.phase)) return "";
     return String(journal.taskId || "");
 }
 
@@ -593,17 +605,10 @@ export function createAutomationActions({
             }
             await saveState(target);
             notifySummaryStatus("success", { range, mode: "draft" });
-
-            // 🚨 小熊猫：草稿模式如果没暂停，无条件排个队，下次变动立刻查
-            if (config.mode === "draft" && !config.paused) {
-                setTimeout(() => {
-                    const service = getAutomationRuntime();
-                    if (service) {
-                        // 带上 Date.now()，无视 lastTrigger 的拦截！
-                        service.schedule("draft-resume-" + Date.now());
-                    }
-                }, 100); // 改成 100 毫秒，等酒馆存完盘立刻触发
-            }
+            // 这里原来排了一个 100ms 的 schedule("draft-resume-…")。
+            // 2.15.22 起 schedule() 的第一步就是「有 pending 就退出去」，
+            // 而走到这一行 pending 必然已经在（上面刚写），那次调度永远是空跑。
+            // 真正的续杯由用户确认 / 丢弃后的动作、以及下一条楼层事件负责。
             return;
         }
         const guard = () => {
@@ -627,11 +632,8 @@ export function createAutomationActions({
         host.assertCurrent(target);
         const config = currentState();
         const journal = config.journal;
-        if (
-            !journal ||
-            ["completed", "undone", "invalidated"].includes(journal.phase)
-        )
-            return;
+        // 只跳过真正终结的：saved / originals-restored 还要在这里补写收尾
+        if (!journal || isJournalTerminal(journal.phase)) return;
         const remote = await host.read(target);
         host.assertCurrent(target);
         if (journal.ownerChatKey !== target.key || !journal.after)
@@ -722,11 +724,10 @@ export function createAutomationActions({
             journal = config.journal;
         // 上一次收尾落盘没确认成功时阶段停在 saved / originals-restored，
         // 以前这会让撤销按钮永久灰掉。这里接受这两种"做完了但没写进盘"的状态，
-        // 先补写一次再撤。
-        if (
-            !journal ||
-            !["completed", "saved", "originals-restored"].includes(journal.phase)
-        )
+        // 先补写一次再撤。入口条件与面板点亮撤销按钮的是同一份
+        // isJournalUndoable()，别再各写一份列表——两处不一致时就会出现
+        // 「按钮亮着、点下去说不可用」，或者更糟：按钮亮着、记录被清灰抹掉了。
+        if (!journal || !isJournalUndoable(journal.phase))
             throw automationError("undo-unavailable");
         if (journal.saveUnconfirmed || journal.phase !== "completed") {
             try {
@@ -886,13 +887,19 @@ export function createAutomationService({
     // 提出来是为了让测试能传几十毫秒，不必真等 20 秒 / 30 秒。
     generationRetryDelayMs = 20000,
     scheduleStartDelayMs = 500,
-    scheduleFastStepMs = 500,
+    // 忙的时候自己再看的节奏：120ms → 300ms → 700ms。
+    // 「忙完」事件有可能比 isGenerating 落回 false 早一点（酒馆在 finally 里才归位），
+    // 被事件叫醒后仍忙，就按这三次短退避自己补看一眼——第一次 120ms 正好覆盖
+    // 那点残余延迟，合计 1.12 秒；以前是 500ms × 2，慢半拍还少一次机会。
+    // 传空数组 = 一次都不自己重试（用例拿它证明「完全靠事件」）。
+    scheduleFastDelays = [120, 300, 700],
     // 兜底退避：只在宿主既不支持「等忙完」事件、又没有活跃任务可等时才会用到。
-    // 原来是 500ms × 20 + 30s × 2，忙的时候等于一直空转；真忙的常见时长
-    // （大档案写盘 + 注入同步）也就在几秒内，两次短退避 + 一次长退避足够盖上。
-    scheduleFastLimit = 2,
+    // 真忙的常见时长（大档案写盘 + 注入同步）也就在几秒内，一次长退避足够盖上。
     scheduleSlowMs = 8000,
     scheduleSlowLimit = 1,
+    // 「等酒馆忙完」每一轮的兜底时长。信号没来时自己醒一次，别把续杯永久挂住。
+    // 合计约 73 秒；真结束不了的那一轮之后还有楼层事件重开窗口。
+    idleGuardDelays = IDLE_GUARD_DELAYS,
     // 锁内等酒馆存盘的上限。默认 1.2 秒——2.15.19 之前是 5 秒且在锁里干等，
     // 等不到就整轮放弃。现在等不到就退锁、交给下面那条补跑。
     // 提成参数只为让测试传几十毫秒，不必真等 1.2 秒。
@@ -923,6 +930,10 @@ export function createAutomationService({
     let saveRetryTimer = null;
     let controller = null;
     let active = null;
+    // 「自己这批还在跑、等它落地再判」这一次回调挂在哪一批上。
+    // 一批可能跑几分钟，期间每条楼层事件都会 schedule() 一次；不去重就会在
+    // 同一个 active 上叠 N 个 then，落地时同时放出 N 次判定（幂等，但白吵）。
+    let attachedTo = null;
     let stage = "idle";
     let stageSince = Date.now();
     // 手动操作被 busy 拦下时记录时间，供体检面板提示「释放」
@@ -1120,6 +1131,9 @@ export function createAutomationService({
         generationRetryTimer = null;
         generationRetryUsed = false;
         controller?.abort();
+        // 挂载对象随这一次执行作废；不回位的话下一个 schedule() 会误以为
+        // 「已经有人挂在 active 上了」而不挂，结果谁都不再叫醒它
+        attachedTo = null;
     }
 
     async function execute({ saveRetry = 0 } = {}) {
@@ -1136,30 +1150,26 @@ export function createAutomationService({
         if (host.busy()) return skip("host-busy");
         if (isEditing()) return skip("editing");
         const config = state();
-        // 草稿模式下「已经生成完、正等人确认」不是封锁状态，是正常中间态：
-        // 这一段要留着 pending，否则下面那道 skip("pending") 永远走不到，
-        // 用户还没点确认，待审草稿的归属凭证就先被抹掉了。
-        // 判断统一走 automation-guard，和事件层清灰块、开机解封块同一份实现。
-        const awaitingReview = isAwaitingReview(config);
         // 🚨 小熊猫：只要不是手动模式，且不是你自己点的暂停，强行解除一切封锁！
-        // 但 committing / hiding 是有写入正在进行的阶段，这一段不能抹：
+        // 判据统一走 automation-guard（shouldResetLock），和事件层清灰块、
+        // 开机解封块同一份实现——这三处原来各写一份，漏一个条件就会把
+        // 用户点的暂停或待审草稿的凭证抹掉。
+        // 唯一的例外是 committing / hiding：这是有写入正在进行的阶段，
         // 抹掉 journal 之后另一页收尾时对不上账，这一批就再也撤不回去。
         if (
-            config.mode !== "manual" &&
-            config.reason !== "user-paused" &&
-            !awaitingReview &&
+            shouldResetLock(config, target.key) &&
             !["committing", "hiding"].includes(config.status)
         ) {
             config.paused = false;
             config.reason = "";
             config.status = "idle";
-            if (config.pending) config.pending = null;
-            if (
-                config.journal &&
-                !["completed", "undone", "invalidated"].includes(
-                    config.journal.phase,
-                )
-            ) {
+            // 凭证只清「写着别的聊天」的那一种：它是切聊天 / 建分支留下的残留，
+            // 不清理会让当前聊天永远停在 skip("pending")。
+            // 本聊天的凭证走不到这一行——上面的 shouldResetLock 会先拦住。
+            if (isPendingForeign(config.pending, target.key)) config.pending = null;
+            if (config.journal && !isJournalSettled(config.journal.phase)) {
+                // 只抹中途被打断的那几种。saved / originals-restored 是
+                // 「做完了、收尾落盘没确认」，undo() 还认它，抹掉撤销入口就没了。
                 config.journal = null;
             }
         }
@@ -1169,12 +1179,7 @@ export function createAutomationService({
         if (config.paused) return skip(config.reason || "paused");
         if (config.pending) return skip("pending");
         if (hasDraft()) return skip("draft");
-        if (
-            config.journal &&
-            !["completed", "undone", "invalidated"].includes(
-                config.journal.phase,
-            )
-        ) {
+        if (config.journal && !isJournalSettled(config.journal.phase)) {
             return skip(`journal-${config.journal.phase}`);
         }
         const reason = !host.capable()
@@ -1359,10 +1364,7 @@ export function createAutomationService({
                         ? false
                         : signal.aborted && !generationTimedOut;
                 const unresolved =
-                    config.journal &&
-                    !["completed", "undone", "invalidated"].includes(
-                        config.journal.phase,
-                    );
+                    config.journal && !isJournalSettled(config.journal.phase);
                 if (aborted && stage === "generating" && !unresolved) {
                     if (!config.paused) {
                         config.reason = "";
@@ -1547,9 +1549,7 @@ export function createAutomationService({
                 if (
                     !host.busy() &&
                     (!config.journal ||
-                        ["completed", "undone", "invalidated"].includes(
-                            config.journal.phase,
-                        ))
+                        isJournalSettled(config.journal.phase))
                 ) {
                     try {
                         await host.lock(target, async () => {
@@ -1695,16 +1695,20 @@ export function createAutomationService({
             const scheduledEpoch = epoch;
             let fastDeferred = 0;
             let slowDeferred = 0;
-            // 一次调度最多等几轮事件。每轮最多 30 秒（适配器里的兜底），
-            // 封顶是为了「酒馆一直忙」这种异常不会变成永久后台唤醒。
+            // 一次调度最多等几轮事件，每轮的兜底时长见 idleGuardDelays
+            // （8s → 20s → 45s，合计约 73 秒）。封顶是为了「酒馆一直忙」
+            // 这种异常不会变成永久后台唤醒。
             let idleWaits = 0;
             // 上一轮是被「忙完事件」叫醒的。事件有可能比 isGenerating 落回 false
             // 更早一点（酒馆在 finally 里才归位），此时再挂一轮事件等待，
-            // 下一次事件可能远到下一句话，兜底就成了 30 秒。被叫醒后仍忙，
-            // 改用几次短退避自己再看一眼，别把「差几十毫秒」拖成半分钟。
+            // 下一次事件可能远到下一句话，兜底就成了好几秒。被叫醒后仍忙，
+            // 改用几次短退避自己再看一眼，别把「差几十毫秒」拖成十几秒。
             let wokenByEvent = false;
-            const onIdle = () => {
-                wokenByEvent = true;
+            // 兜底自己醒的（不是事件）：那说明信号没来，还可以再挂一轮更长的兜底。
+            // 事件醒的则相反——再挂一轮等的是「下一句话」，等于把「差几十毫秒」
+            // 拖成十几秒，所以改用短退避自己补看。
+            const onIdle = (wake) => {
+                wokenByEvent = !wake?.timedOut;
                 attempt();
             };
 
@@ -1724,29 +1728,45 @@ export function createAutomationService({
                     blocked ||
                     config.mode === "manual" ||
                     config.paused ||
-                    config.pending ||
+                    // 有一份生成结果等人处理（待审草稿 / 自动模式下结果不可用），
+                    // 凭证不清就不该再生成同一区间——否则就是覆盖事故。
+                    // 凭证上写着别的聊天时不算（切聊天 / 分支残留）。
+                    isAwaitingReview(config, host.identity()?.key) ||
                     hasDraft()
                 ) {
-                    // 1）自己这一批还没落地：直接挂在它后面，落地立刻重判，零定时器
+                    // 1）自己这一批还没落地：直接挂在它后面，落地立刻重判，零定时器。
+                    //    同一批只挂一次：一批可能跑几分钟，期间每条楼层事件都会
+                    //    走到这里，不去重就在同一个 active 上叠 N 个 then，落地
+                    //    时一次放出 N 次判定（幂等，但白吵、还会连锁再挂）。
                     if (active) {
-                        Promise.resolve(active)
-                            .then(attempt)
-                            .catch((error) =>
-                                console.warn("【Memoir】续跑判定异常", error),
-                            );
+                        if (attachedTo === active) return;
+                        const landing = active;
+                        attachedTo = landing;
+                        Promise.resolve(landing)
+                            .then(() => {
+                                if (attachedTo === landing) attachedTo = null;
+                                attempt();
+                            })
+                            .catch((error) => {
+                                attachedTo = null;
+                                console.warn("【Memoir】续跑判定异常", error);
+                            });
                         return;
                     }
-                    // 2）酒馆自己在生成：等它这一轮结束的事件，零定时器。
+                    // 2）酒馆自己在生成：等它这一轮结束的事件。
                     //    只在「酒馆忙」时等，手动操作（融合 / 撤销 / 确认）不走这条：
-                    //    那些动作结束不发这一组事件，等事件会把续杯拖到 30 秒兜底上。
+                    //    那些动作结束不发这一组事件，等事件会把续杯拖到兜底时长上。
+                    //    每一轮的兜底时长按 idleGuardDelays 递增（8s → 20s → 45s），
+                    //    三轮封顶——以前是 30 秒 × 6 轮，最坏 3 分钟的空等。
                     if (
                         !active &&
                         host.busy() &&
                         !wokenByEvent &&
-                        idleWaits < IDLE_WAIT_MAX &&
+                        idleWaits < idleGuardDelays.length &&
                         typeof host.whenIdle === "function"
                     ) {
-                        const cancel = host.whenIdle(onIdle);
+                        const guardMs = idleGuardDelays[idleWaits];
+                        const cancel = host.whenIdle(onIdle, { guardMs });
                         if (cancel) {
                             idleWaits += 1;
                             idleWaiter = cancel;
@@ -1754,12 +1774,13 @@ export function createAutomationService({
                         }
                     }
                     wokenByEvent = false;
-                    // 3）兜底：宿主不支持事件（或没有 active 可等）时，退避三次。
-                    //    原来是 500ms × 20 + 30s × 2，等于忙的时候一直空转；
-                    //    真忙过 10 秒的情况，两次退避加起来也够覆盖。
-                    if (blocked && fastDeferred < scheduleFastLimit) {
+                    // 3）兜底：宿主不支持事件（或没有 active 可等）时，按
+                    //    120 → 300 → 700ms 自己再看三次，合计约 1.1 秒。
+                    //    第一次 120ms 正好覆盖「事件比 isGenerating 早一点」的残余延迟。
+                    if (blocked && fastDeferred < scheduleFastDelays.length) {
+                        const delay = scheduleFastDelays[fastDeferred];
                         fastDeferred += 1;
-                        timer = setTimeout(attempt, scheduleFastStepMs);
+                        timer = setTimeout(attempt, delay);
                         return;
                     }
                     if (blocked && slowDeferred < scheduleSlowLimit) {
@@ -1921,12 +1942,13 @@ export function createAutomationService({
                         throw automationError("stale-tab");
                     // 先确认没有待对账的记录，再改暂停态。反过来先写 paused，
                     // 一旦这里抛出 recovery-required，就会留下一个假的暂停态。
+                    // 判据用 isJournalSettled：saved / originals-restored 也要放行，
+                    // 否则「收尾落盘没确认」会把撤销按钮顶成 recovery-required，
+                    // 而 undo() 明明认得这两个阶段——一条永远进不去的路。
                     if (
                         !recovery &&
                         config.journal &&
-                        !["completed", "undone", "invalidated"].includes(
-                            config.journal.phase,
-                        )
+                        !isJournalSettled(config.journal.phase)
                     ) {
                         throw automationError("recovery-required");
                     }

@@ -3,8 +3,9 @@ import { EXTENSION_ID, READ_TIMEOUT_MS } from "../constants.js";
 // 保存后回读校验的最长等待与轮询间隔（毫秒）
 const READBACK_TIMEOUT_MS = 1500;
 const READBACK_INTERVAL_MS = 120;
-// 「等酒馆忙完」最长等多久。事件没来（旧版 / 异常中断）就自己醒一次，
-// 免得一次等待把自动续杯永久挂住。
+// 「等酒馆忙完」的默认兜底时长。调用方会按等待轮次传更细的时长
+// （8s → 20s → 45s，见 automation-service 的 idleGuardDelays），
+// 这个默认值只给没传 guardMs 的调用方兜底，别再写成 30 秒一把梭。
 const IDLE_WAIT_GUARD_MS = 30000;
 
 // 读整份聊天文件的上限由 constants.js 统一定义，分支记忆也用同一个数。
@@ -236,12 +237,16 @@ export function createAutomationHost({
          * 生成一结束酒馆会发 GENERATION_ENDED / GENERATION_STOPPED，随后补一条
          * MESSAGE_RECEIVED；这三个任意一个到，就说明「再判一次」的时机到了。
          * 以前这里靠 500ms × 20 的空转去碰，手机后台会被一直叫醒。
-         * 万一事件没来（老版本、异常中断），30 秒兜底醒一次，不无限等。
+         * 万一事件没来（老版本、异常中断），按 guardMs 自己醒一次，不无限等。
+         * 兜底醒和事件醒要区分开：回调带 `{ timedOut: true }` 表示这是兜底自己
+         * 醒的，调用方据此决定是「别再等事件了、自己退避」还是「再挂一轮更长的
+         * 兜底」。分不开的话，兜底一响就等于消费掉了全部等待轮次。
          *
-         * @param {() => void} callback 可以再判一次时调用
+         * @param {(wake?: {timedOut?: boolean}) => void} callback 可以再判一次时调用
+         * @param {{guardMs?: number}} [options] 这一轮的兜底时长
          * @returns {null | (() => void)} 取消函数；null 表示这个宿主不支持事件等待
          */
-        whenIdle(callback) {
+        whenIdle(callback, { guardMs = IDLE_WAIT_GUARD_MS } = {}) {
             if (
                 !eventSource?.on ||
                 !eventSource?.removeListener ||
@@ -252,7 +257,7 @@ export function createAutomationHost({
             let done = false;
             let guard = null;
             const wired = [];
-            const finish = () => {
+            const finish = (wake) => {
                 if (done) return;
                 done = true;
                 if (guard) clearTimeout(guard);
@@ -263,7 +268,7 @@ export function createAutomationHost({
                         // 事件源被替换时移除失败不影响这一次判定
                     }
                 }
-                callback();
+                callback(wake);
             };
             for (const type of idleEvents) {
                 if (!type) continue;
@@ -271,7 +276,7 @@ export function createAutomationHost({
                 eventSource.on(type, handler);
                 wired.push([type, handler]);
             }
-            guard = setTimeout(finish, IDLE_WAIT_GUARD_MS);
+            guard = setTimeout(() => finish({ timedOut: true }), guardMs);
             if (typeof guard?.unref === "function") guard.unref();
             return () => {
                 if (done) return;
