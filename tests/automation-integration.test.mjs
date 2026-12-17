@@ -202,7 +202,7 @@ test("an incomplete batch waits without generating", async () => {
     assert.equal(calls, 0);
 });
 
-for (const delay of [350, 1000, 3000]) {
+for (const delay of [350, 1000]) {
     test(`native save pending for ${delay}ms does not pause or duplicate generation`, async () => {
         let f, calls = 0, saving = true;
         f = await fixture({ generate: async () => { calls++; return structuredClone(f.draft); } });
@@ -223,6 +223,39 @@ for (const delay of [350, 1000, 3000]) {
         } finally { clearTimeout(timer); }
     });
 }
+
+// 2.15.20 起，锁里最多只等 saveWaitMs（1.2 秒），超时就退锁交给补跑。
+// 所以「存盘 3 秒」不再是一次 run() 内完成，而是先让位、再由补跑接上：
+// 关键断言变成「不暂停、不重复生成、最后仍然只落一次账」。
+test("native save pending for 3000ms hands off outside the lock, then finishes once", async () => {
+    let f, calls = 0, saving = true;
+    f = await fixture({ generate: async () => { calls++; return structuredClone(f.draft); } });
+    f.host.saving = () => saving;
+    const readFresh = f.host.readFresh;
+    f.host.readFresh = async target => {
+        const saved = await readFresh(target);
+        if (saving) saved.messages.pop();
+        return saved;
+    };
+    const timer = setTimeout(() => { saving = false; }, 3000);
+    const runtime = service(f, { saveRetryStepMs: 100, saveRetryMax: 6 });
+    try {
+        await runtime.run();
+        // 第一轮必须让位：拿「在锁里干等 3 秒」换一次成功，会堵住另一个标签页
+        assert.equal(f.state.paused, false, "让位不是故障，不许暂停");
+        assert.equal(f.state.status, "waiting");
+        assert.equal(calls, 0);
+
+        const startedAt = Date.now();
+        while (f.state.status !== "completed" && Date.now() - startedAt < 8000) {
+            await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        // 补跑接上以后，行为和以前一样：只生成一次、只落一次账
+        assert.equal(f.state.status, "completed", "补跑要把这一批跑完");
+        assert.equal(calls, 1, "补跑不许重复生成");
+        assert.equal(f.disk().store.approvedRanges.length, 1);
+    } finally { clearTimeout(timer); }
+});
 
 test("a genuine saved conflict returns to waiting without saving or generating", async () => {
     let calls = 0;

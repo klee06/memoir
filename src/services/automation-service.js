@@ -885,12 +885,21 @@ export function createAutomationService({
     scheduleFastLimit = 20,
     scheduleSlowMs = 30000,
     scheduleSlowLimit = 2,
-    // 锁内等酒馆存盘的上限。默认仍是 5 秒，一行行为不变；
-    // 提成参数只为让测试传几十毫秒，不必真等 5 秒。
-    saveWaitMs = 5000,
+    // 锁内等酒馆存盘的上限。默认 1.2 秒——2.15.19 之前是 5 秒且在锁里干等，
+    // 等不到就整轮放弃。现在等不到就退锁、交给下面那条补跑。
+    // 提成参数只为让测试传几十毫秒，不必真等 1.2 秒。
+    saveWaitMs = 1200,
+    // 等存盘超时后的补跑：退锁 500ms 再来，最多 6 次（约 3 秒）。
+    // 关键点：**补跑不在锁里**。锁是跨标签页的，在里面干等会阻塞另一个窗口的
+    // 体检/融合/撤销，手机上后台标签还会被节流成 1 秒一次。
+    saveRetryStepMs = 500,
+    saveRetryMax = 6,
 }) {
     let epoch = 0;
     let timer = null;
+    // 等存盘超时后的补跑闹钟。和 schedule 的 timer、读盘 retryTimer 各自独立，
+    // 但都只通过 run() 进入执行，run() 的 active 去重保证不会双跑。
+    let saveRetryTimer = null;
     let controller = null;
     let active = null;
     let stage = "idle";
@@ -1050,10 +1059,34 @@ export function createAutomationService({
         return true;
     }
 
+    /**
+     * 等存盘超时后，退锁再排一次。
+     *
+     * 为什么不在锁里继续等：Web Lock 是跨标签页的，在锁里等 30 秒等于把另一个
+     * 窗口的体检 / 融合 / 撤销全部堵住；手机上后台标签还会被节流。
+     * 为什么走 run() 而不是直接 execute()：补跑必须重新过一遍闸门
+     * （manualBusy / host.busy / 暂停 / 待确认 / 草稿），手动操作永远优先。
+     */
+    function scheduleSaveRetry(next) {
+        clearTimeout(saveRetryTimer);
+        const scheduledEpoch = epoch;
+        saveRetryTimer = setTimeout(() => {
+            saveRetryTimer = null;
+            // 期间换过聊天 / 被取消 / 被暂停，这次补跑作废
+            if (scheduledEpoch !== epoch) return;
+            void run({ saveRetry: next });
+        }, saveRetryStepMs);
+        if (typeof saveRetryTimer?.unref === "function") saveRetryTimer.unref();
+    }
+
     function cancel() {
         epoch++;
         clearTimeout(timer);
         timer = null;
+        // 等存盘的补跑也属于「这一次执行」：换聊天 / 手动操作 / 用户暂停都要作废，
+        // 否则会在新聊天上补跑一次上一份存档的批次
+        clearTimeout(saveRetryTimer);
+        saveRetryTimer = null;
         // 退避重试也属于「这一次执行」，换聊天 / 手动操作时要一起作废，
         // 否则会在新聊天上跑一次旧的重试
         clearTimeout(retryTimer);
@@ -1065,8 +1098,12 @@ export function createAutomationService({
         controller?.abort();
     }
 
-    async function execute() {
-        console.log("【Memoir】收到执行指令,开始检查楼层...");
+    async function execute({ saveRetry = 0 } = {}) {
+        console.log(
+            saveRetry
+                ? `【Memoir】收到执行指令（等存盘补跑第 ${saveRetry} 次）`
+                : "【Memoir】收到执行指令,开始检查楼层...",
+        );
         lastSkip = null;
         const target = host.identity();
         if (!target) return skip("no-chat");
@@ -1149,19 +1186,28 @@ export function createAutomationService({
                     while (host.saving?.()) {
                         observedSave = true;
                         if (Date.now() >= deadline) {
-                            // 2.15.19 之前这里是唯一「什么都不留」的出口：只改状态，
-                            // 不写 lastError、不写 lastSkip。面板上就是
-                            // 「等待 + 可以开始 + 一个字都没有」，事后无法复盘——
-                            // 真机上「44 楼该总结却不动」能被查到，靠的就是这一行。
+                            // 2.15.19 之前这里是唯一「什么都不留」的出口：只改状态就 return。
+                            // 现在记下等了多久，然后**退锁**再排一次补跑（最多 6 次）。
+                            // 补跑必须在锁外：锁是跨标签页的，在里面干等会堵住另一个
+                            // 窗口的体检 / 融合 / 撤销。
                             config.status = "waiting";
                             lastSkip = {
                                 code: "waiting-save",
                                 at: Date.now(),
                                 ms: waitedMs(),
                             };
-                            console.warn(
-                                `【Memoir】等酒馆存盘超时 ${waitedMs()}ms，本轮未执行，楼层再变时会重试`,
-                            );
+                            if (saveRetry < saveRetryMax) {
+                                console.warn(
+                                    `【Memoir】等酒馆存盘超时 ${waitedMs()}ms，退锁后第 ${
+                                        saveRetry + 1
+                                    } 次补跑`,
+                                );
+                                scheduleSaveRetry(saveRetry + 1);
+                            } else {
+                                console.warn(
+                                    `【Memoir】等酒馆存盘连续超时（已补跑 ${saveRetryMax} 次），等下次楼层变化`,
+                                );
+                            }
                             return;
                         }
                         await waitForCheck(signal);
@@ -1506,9 +1552,9 @@ export function createAutomationService({
         }
     }
 
-    function run() {
+    function run({ saveRetry = 0 } = {}) {
         if (active) return active;
-        active = execute()
+        active = execute({ saveRetry })
             .catch((error) => {
                 // 任何没被内部接住的异常都不能变成静默失败
                 console.error("【Memoir】自动总结异常", error);

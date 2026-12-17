@@ -10,7 +10,12 @@ import { ensureAutomation } from "../src/state/automation-store.js";
  * 只把 status 写成 waiting 就 return，lastError / lastSkip 都不写。
  * 现在至少要留下 waiting-save 和等了多久，面板才有常驻原因可显示。
  */
-function build({ saveWaitMs = 5000, saving = () => false } = {}) {
+function build({
+    saveWaitMs = 1200,
+    saving = () => false,
+    saveRetryStepMs = 500,
+    saveRetryMax = 6,
+} = {}) {
     const chat = Array.from({ length: 30 }, (_, i) => ({
         name: "A",
         mes: `source ${i}`,
@@ -46,6 +51,8 @@ function build({ saveWaitMs = 5000, saving = () => false } = {}) {
             generated += 1;
         },
         saveWaitMs,
+        saveRetryStepMs,
+        saveRetryMax,
     });
     return {
         service,
@@ -57,8 +64,9 @@ function build({ saveWaitMs = 5000, saving = () => false } = {}) {
 }
 
 test("酒馆一直在存盘：本轮记成 waiting-save，且不发起生成", async () => {
-    // 默认 5 秒，测试里压到 60ms，走的仍是同一条代码路径
-    const f = build({ saveWaitMs: 60, saving: () => true });
+    // 默认 1.2 秒，测试里压到 60ms，走的仍是同一条代码路径；
+    // 这里只验「这一轮怎么退出」，补跑单独放在下面两条用例里
+    const f = build({ saveWaitMs: 60, saving: () => true, saveRetryMax: 0 });
 
     await f.service.run();
 
@@ -97,4 +105,108 @@ test("noteSkip 能把窗口到期的原因交给面板", async () => {
     assert.ok(f.service.lastSkip?.at > 0, "要带时刻，面板据此判断是否常驻");
     f.service.noteSkip("");
     assert.equal(f.service.lastSkip?.code, "window-timeout", "空码不许覆盖");
+});
+
+/* ---- 2.15.20：等存盘退锁补跑 ---- */
+
+function captureConsole() {
+    const lines = [];
+    const origLog = console.log;
+    const origWarn = console.warn;
+    console.log = (...args) => lines.push(args.join(" "));
+    console.warn = (...args) => lines.push(args.join(" "));
+    return {
+        lines,
+        restore() {
+            console.log = origLog;
+            console.warn = origWarn;
+        },
+    };
+}
+
+function waitFor(predicate, ms = 3000) {
+    return new Promise((resolve, reject) => {
+        const started = Date.now();
+        const timer = setInterval(() => {
+            if (predicate()) {
+                clearInterval(timer);
+                resolve();
+            } else if (Date.now() - started > ms) {
+                clearInterval(timer);
+                reject(new Error("等不到补跑"));
+            }
+        }, 10);
+    });
+}
+
+test("存盘一直不结束：退锁补跑，用尽后收手并留痕", async () => {
+    const cap = captureConsole();
+    // 每轮等的窗口压到 40ms、补跑间隔 10ms、只补 2 次，跑的仍是真代码
+    const f = build({
+        saveWaitMs: 40,
+        saving: () => true,
+        saveRetryStepMs: 10,
+        saveRetryMax: 2,
+    });
+    try {
+        await f.service.run();
+        await waitFor(() => cap.lines.some((l) => l.includes("连续超时")));
+        assert.equal(f.generated(), 0, "存盘一直没结束，绝不许发起生成");
+        assert.equal(f.freshCalls.length, 0, "也不许读盘对账");
+        assert.equal(f.service.lastSkip?.code, "waiting-save", "收手也要留原因");
+        assert.equal(f.config.status, "waiting", "状态回等待");
+        assert.equal(f.config.paused, false, "这是让位，不是故障");
+        assert.equal(f.service.busy, false, "补跑之间不能挂着 busy");
+        const retries = cap.lines.filter((l) => l.includes("退锁后第"));
+        assert.equal(retries.length, 2, "补 2 次就要留 2 行");
+        assert.ok(
+            cap.lines.some((l) => l.includes("已补跑 2 次")),
+            "用尽时要明说等下次楼层变化",
+        );
+    } finally {
+        cap.restore();
+    }
+});
+
+test("补跑时存盘已经结束：照常读盘对账并继续", async () => {
+    const cap = captureConsole();
+    const startedAt = Date.now();
+    const f = build({
+        saveWaitMs: 40,
+        // 头 150ms 在存盘：第一轮的 40ms 窗口必然等到超时，补跑那一轮才结束
+        saving: () => Date.now() - startedAt < 150,
+        saveRetryStepMs: 20,
+        saveRetryMax: 3,
+    });
+    try {
+        await f.service.run();
+        await waitFor(() => f.freshCalls.length > 0);
+        assert.ok(f.service.lastSkip?.code !== "waiting-save", "补跑成功就不该留存盘原因");
+        assert.ok(f.generated() >= 1, "过了这道门就该真的跑这一批");
+        assert.ok(
+            cap.lines.some((l) => l.includes("补跑第 1 次")),
+            "补跑要留一行，真机上才对得上账",
+        );
+    } finally {
+        cap.restore();
+    }
+});
+
+test("取消（换聊天 / 手动操作）会作废还没到点的补跑", async () => {
+    const cap = captureConsole();
+    const f = build({
+        saveWaitMs: 40,
+        saving: () => true,
+        saveRetryStepMs: 60,
+        saveRetryMax: 6,
+    });
+    try {
+        await f.service.run();
+        f.service.cancel();
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        const starts = cap.lines.filter((l) => l.includes("收到执行指令"));
+        assert.equal(starts.length, 1, "取消之后不许再在旧存档上补跑");
+    } finally {
+        cap.restore();
+    }
 });

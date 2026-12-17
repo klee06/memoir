@@ -189,6 +189,8 @@ function registerEventHandlers() {
     // 总楼层上次记下来的值。只记变化，不逐次刷屏——
     // 「到底哪一刻楼层够了」是排查「该总结不动」时最缺的一条证据。
     let lastLoggedTotal = -1;
+    // 窗口到期后转交一次的节流时刻：每 15 秒最多转交一次，避免形成检查风暴
+    let lastDeferAt = 0;
 
     // 只有这些事件真的改变了楼层结构，才允许打断正在跑的批次
     const STRUCTURAL_EVENTS = new Set([
@@ -197,7 +199,7 @@ function registerEventHandlers() {
         event_types.MESSAGE_UPDATED,
     ]);
 
-    const forceCheck = ({ structural = false } = {}) => {
+    const forceCheck = ({ structural = false, type = "" } = {}) => {
         const config = automation.state();
         try {
             const total = getChatMessages().length;
@@ -230,7 +232,13 @@ function registerEventHandlers() {
 
         // 楼层结构真的变了才打断；只是多了一条消息，不该砍掉正在生成的总结
         if (structural) {
-            automation.cancel();
+            // committing / hiding 阶段我们自己在写隐藏标记，MESSAGE_UPDATED 也可能
+            // 由斜杠命令（/setmessage、/editmessage）带进来。这一段自砍一刀，就会把
+            // 只差一次存盘的收尾变成「已取消」。删楼 / 刷楼是真的结构变化，仍一律取消。
+            const softUpdate =
+                type === event_types.MESSAGE_UPDATED &&
+                automation.committing === true;
+            if (!softUpdate) automation.cancel();
         }
 
         checkDeadline = Date.now() + CHECK_WINDOW_MS;
@@ -252,6 +260,13 @@ function registerEventHandlers() {
                     automation.noteSkip?.("window-timeout");
                 }
                 console.log("【Memoir】check end result=timeout");
+                // 到期不丢：忙完之后还该再看一眼，否则生成两分钟就永远没人来。
+                // 每 15 秒最多转交一次，不循环轰炸。
+                if (Date.now() - lastDeferAt > 15000) {
+                    lastDeferAt = Date.now();
+                    console.log("【Memoir】check defer 10s");
+                    setTimeout(() => forceCheck(), 10000);
+                }
                 return;
             }
             if (automation.host.busy() || automation.busy) {
@@ -291,7 +306,7 @@ function registerEventHandlers() {
         event_types.GENERATION_STOPPED,
     ]) {
         eventSource.on(type, () =>
-            forceCheck({ structural: STRUCTURAL_EVENTS.has(type) }),
+            forceCheck({ structural: STRUCTURAL_EVENTS.has(type), type }),
         );
     }
 

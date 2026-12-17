@@ -46,6 +46,9 @@ let nextLineChatKey = "";
 let staleRepaintTimer = 0;
 // 上一次渲染时面板对应的是哪一份存档。用来识别"换聊天了"。
 let lastRenderChatKey = "";
+// 运行期对拍告警的节流。面板每次重绘都可能命中同一处不一致，
+// 30 秒最多记一行，别把控制台刷满。
+let lastParityWarnAt = 0;
 function waitedOutOfRangeMs(scope) {
     const now = Date.now();
     if (scope !== staleScope) {
@@ -190,6 +193,19 @@ function renderNextLine(config, messages, ranges, outOfRangeWaitedMs = 0, chatKe
                     ? ` <span class="cc-dash-note is-warn">· ${note}</span>`
                     : "";
                 el.innerHTML = `${label} ${range} <span class="cc-dash-ready">${t("automation.nextReady")}</span>${why}`;
+                // 运行期对拍：后台刚刚判成「waiting」，面板这一帧却算成「可以开始」，
+                // 说明 predictNextRange 与 selectAutomaticRange 对同一份数据给出了
+                // 相反结论。这里只记一行日志，不改数据也不改显示——真机上用户
+                // 看不到控制台，能留下的证据就只有这一行。
+                if (
+                    runtime?.lastSkip?.code === "waiting" &&
+                    Date.now() - lastParityWarnAt > 30000
+                ) {
+                    lastParityWarnAt = Date.now();
+                    console.warn(
+                        "【Memoir】parity-mismatch 面板=ready 后台=waiting",
+                    );
+                }
                 return;
             }
             case "waiting":

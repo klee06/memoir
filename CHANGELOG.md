@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.15.20] - 2026-12-18
+
+> 2.15.19 只把「该总结却没动」这件事记了下来；这一版动触发链本身。
+
+### Fixed
+
+- **等酒馆存盘不再占着锁干等 5 秒，也不再一等不到就整轮作废。** 4.5MB 的存档写盘时，`isChatSaving` 通常要几秒。旧代码在 Web Lock 里傻等，等到 5 秒上限就静默放弃（2.15.19 起至少留痕）。现在锁内只等 1.2 秒，超时就**退锁**，500ms 后再来一次，最多 6 次；期间每一次都要重新过闸门，手动操作永远优先。真机上「44 楼该总结却不动」就是这条链断在这里。
+- **检查窗口 20 秒到期不再等于「这次算了」。** 生成一条长回复可能两分钟，窗口到点后旧代码直接丢掉，再没人来检查，于是「聊到该总结的楼层却没总结」。现在到期后 10 秒转交一次补检（每 15 秒最多一次，不循环轰炸）。
+- **收尾阶段不再自己砍自己。** `committing` / `hiding` 阶段我们自己在写隐藏标记，此时若来一个 `MESSAGE_UPDATED`（斜杠命令 `/setmessage`、`/editmessage` 会发），旧代码一律 `cancel()`，把只差一次存盘的收尾变成「已取消」。现在这一种情况不取消；删楼、刷楼仍一律取消。
+
+### Added
+
+- **面板与执行侧的全扫对拍。** `predictNextRange` 与 `selectAutomaticRange` 是同一道算术的两份实现，历史上出过「面板写 20–39 可以开始、后台却判 waiting 一声不响」的分裂。新增 `tests/automation-parity.test.mjs`：五种区间形态 × total 0→80 逐个对拍，两边结论与起止楼层必须一致；越界、差一层、跳过 0 楼各有专例。
+- **运行期对拍自检。** 后台刚判成 `waiting`、面板这一帧却算成「可以开始」时，控制台记一行 `parity-mismatch`（30 秒节流）。只记日志，不改数据也不改显示。
+
+### Notes
+
+- 等存盘新增两个参数 `saveRetryStepMs = 500`、`saveRetryMax = 6`，`saveWaitMs` 默认从 5000 收到 1200。三个都只为让测试传小值，出厂行为固定。
+- 补跑用 `setTimeout` + epoch 快照：换聊天、手动操作、用户暂停都会 `cancel()` 掉还没到点的那次，不会在新存档上补跑旧批次。
+- 控制台新增两行：`【Memoir】收到执行指令（等存盘补跑第 N 次）`、`【Memoir】check defer 10s`。
+- 新增 11 个用例（对拍 8 + 补跑 3）并改写 1 个老用例（存盘 3 秒那条现在验「先让位再由补跑接上」）。全量 42 文件 320 例通过。
+
 ## [2.15.19] - 2026-12-18
 
 > 这一版**不改任何触发逻辑**，执行链路与 2.15.18 完全一致，只做一件事：让「该总结却没动」这件事留下能查的证据。
