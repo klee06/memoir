@@ -5,6 +5,7 @@ import {
     summarySnapshot,
 } from "../state/automation-store.js";
 import { notifySummaryStatus } from "../ui/reminder-ui.js";
+import { isAwaitingReview } from "./automation-guard.js";
 import {
     automationError,
     sourceSignature,
@@ -1138,10 +1139,8 @@ export function createAutomationService({
         // 草稿模式下「已经生成完、正等人确认」不是封锁状态，是正常中间态：
         // 这一段要留着 pending，否则下面那道 skip("pending") 永远走不到，
         // 用户还没点确认，待审草稿的归属凭证就先被抹掉了。
-        const awaitingReview =
-            config.mode === "draft" &&
-            config.status === "awaiting-review" &&
-            Boolean(config.pending);
+        // 判断统一走 automation-guard，和事件层清灰块、开机解封块同一份实现。
+        const awaitingReview = isAwaitingReview(config);
         // 🚨 小熊猫：只要不是手动模式，且不是你自己点的暂停，强行解除一切封锁！
         // 但 committing / hiding 是有写入正在进行的阶段，这一段不能抹：
         // 抹掉 journal 之后另一页收尾时对不上账，这一批就再也撤不回去。
@@ -1699,6 +1698,15 @@ export function createAutomationService({
             // 一次调度最多等几轮事件。每轮最多 30 秒（适配器里的兜底），
             // 封顶是为了「酒馆一直忙」这种异常不会变成永久后台唤醒。
             let idleWaits = 0;
+            // 上一轮是被「忙完事件」叫醒的。事件有可能比 isGenerating 落回 false
+            // 更早一点（酒馆在 finally 里才归位），此时再挂一轮事件等待，
+            // 下一次事件可能远到下一句话，兜底就成了 30 秒。被叫醒后仍忙，
+            // 改用几次短退避自己再看一眼，别把「差几十毫秒」拖成半分钟。
+            let wokenByEvent = false;
+            const onIdle = () => {
+                wokenByEvent = true;
+                attempt();
+            };
 
             const attempt = () => {
                 timer = null;
@@ -1734,16 +1742,18 @@ export function createAutomationService({
                     if (
                         !active &&
                         host.busy() &&
+                        !wokenByEvent &&
                         idleWaits < IDLE_WAIT_MAX &&
                         typeof host.whenIdle === "function"
                     ) {
-                        const cancel = host.whenIdle(attempt);
+                        const cancel = host.whenIdle(onIdle);
                         if (cancel) {
                             idleWaits += 1;
                             idleWaiter = cancel;
                             return;
                         }
                     }
+                    wokenByEvent = false;
                     // 3）兜底：宿主不支持事件（或没有 active 可等）时，退避三次。
                     //    原来是 500ms × 20 + 30s × 2，等于忙的时候一直空转；
                     //    真忙过 10 秒的情况，两次退避加起来也够覆盖。

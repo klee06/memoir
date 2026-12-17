@@ -198,6 +198,38 @@ test("草稿待审期间 pending 不被抹掉，自动续杯被闸门拦住", as
     await runtime.run();
     assert.equal(runtime.lastSkip?.code, "pending", "待审未确认前不再自动开下一批");
     assert.equal(f.state.pending?.id, pendingId, "待审凭证不能被一次执行顺手抹掉");
+    // 这一条是真机上出过的事故：status 被抹回 idle 之后，闸门失效，
+    // 同一段楼层又生成了一份草稿，把还没看的那份覆盖掉。
+    assert.equal(f.state.status, "awaiting-review", "待审状态本身也不能被抹掉");
+});
+
+test("被忙完事件叫醒后还忙：走短退避，不重新挂 30 秒等待", async () => {
+    const f = await fixture();
+    let busy = true;
+    const waits = [];
+    f.host.busy = () => busy;
+    f.host.whenIdle = (callback) => {
+        waits.push(callback);
+        return () => {};
+    };
+    const runtime = service(f, {
+        scheduleStartDelayMs: 1,
+        scheduleFastStepMs: 60,
+        scheduleFastLimit: 2,
+        scheduleSlowLimit: 0,
+    });
+    runtime.schedule("wake-still-busy-" + Date.now());
+    await sleep(30);
+    assert.equal(waits.length, 1, "先挂一轮事件等待");
+
+    waits[0](); // 事件到了，但酒馆的 isGenerating 还没落回 false
+    setTimeout(() => {
+        busy = false;
+    }, 20);
+    await sleep(120);
+    runtime.cancel();
+    assert.equal(waits.length, 1, "不能因为「还忙一下」又挂一轮等 30 秒兜底");
+    assert.ok(f.readFreshCalls.length > 0, "短退避要自己补上一次判定");
 });
 
 test("别的聊天留下的 pending 会被清掉，不阻塞当前聊天", async () => {

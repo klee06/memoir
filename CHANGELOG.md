@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.15.22] - 2026-12-18
+
+> 2.15.21 只修了一半：执行侧认了「待审」这个中间态，事件层清灰块没认，于是同一段楼层生成了两份草稿，后一份把前一份覆盖掉。
+
+### Fixed
+
+- **草稿待审不再被事件层清灰抹掉。** `forceCheck` 的清灰块与开机 1 秒块只挡住了手动模式和 `user-paused`，没挡 `status === "awaiting-review"`：一个楼层变化就把 `status` 抹回 `idle`，紧接着进入执行侧时 `awaitingReview` 已不成立，`config.pending = null` 被执行、闸门放行，同一段楼层又生成一份草稿。真机表现是两条「草稿已生成」toast、两个不同的 draft ID、楼层区间都是 `#0-1`。
+- **「该不该清灰」收敛成一份实现。** 新增 `src/services/automation-guard.js`（`isAwaitingReview` / `shouldResetLock`），事件层清灰、开机解封、执行侧闸门三处共用。这条规则以前散在三处各写一份，2.15.21 的漏项就是「改了一处、忘了另两处」。
+
+### Changed
+
+- **被「忙完事件」叫醒后仍然忙时，不再重挂一轮 30 秒等待。** 酒馆的 `isGenerating` 是在 `finally` 里才落回 `false`，事件可能早几十毫秒到达；此时再挂事件等待，下一个事件可能远到下一句话，兜底就成了 30 秒延迟。现在被事件叫醒仍忙时改走短退避（两次），最坏约 1 秒。
+
+### Notes
+
+- 新增 `tests/automation-guard.test.mjs`（6 例，覆盖手动 / 用户暂停 / 其它原因暂停 / 待审 / 三条件缺一 / 普通模式）；`automation-idle-event.test.mjs` 扩到 9 例，其中一条专盯「待审状态本身也不能被抹掉」，另一条盯「事件叫醒后仍忙走短退避」。
+- 全量 44 文件 335 例通过。
+
 ## [2.15.21] - 2026-12-18
 
 > 2.15.20 把触发链补齐了；这一版做体检：修两个会把用户意图悄悄抹掉的真 bug，把「忙的时候每 500ms 敲一次」改成判断型等待。

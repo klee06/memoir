@@ -1,5 +1,6 @@
 import { initializeI18n } from "../i18n.js";
 import { getCurrentDraft } from "../services/approval-service.js";
+import { shouldResetLock } from "../services/automation-guard.js";
 import { createAutomationHost } from "../services/automation-host-adapter.js";
 import {
     createAutomationActions,
@@ -140,7 +141,8 @@ export async function initializeApp() {
                 const config = automation.state();
                 // 用户自己按的「暂停」不在这里解封：一刷新页面就偷偷恢复自动总结，
                 // 等于那次暂停没发生过。只有「恢复」按钮能解。
-                if (config.mode !== "manual" && config.reason !== "user-paused") {
+                // 草稿待审同理：刷新页面不能把那份还没确认的草稿凭证清掉。
+                if (shouldResetLock(config)) {
                     // 🐼 核心大招：检查是否有记忆
                     const store = ensureChatStore();
                     // 如果当前有记忆，或者它是刚刚迁移过来的，直接开跑！
@@ -244,13 +246,9 @@ function registerEventHandlers() {
         }
         // 清灰只在没有任务在跑的时候做。committing / hiding 阶段抹 journal，
         // 会让另一页收尾时对不上账，那一段交给卡死检测和恢复入口。
-        if (
-            config.mode !== "manual" &&
-            // 用户点的暂停只认「恢复」按钮。execute() 里本来就有这条守卫，
-            // 这里漏了，结果发一句话就把暂停偷偷解掉、继续自动总结写盘。
-            config.reason !== "user-paused" &&
-            !automation.busy
-        ) {
+        // 「手动模式 / 用户点的暂停 / 草稿待审」三种状态由 shouldResetLock 统一挡掉：
+        // 这三处逻辑原来在事件层、开机块、执行侧各写一份，漏一个就会把用户动作抹掉。
+        if (shouldResetLock(config) && !automation.busy) {
             config.paused = false;
             config.reason = "";
             config.status = "idle";
